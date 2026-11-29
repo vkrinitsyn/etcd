@@ -163,8 +163,10 @@ pub struct EtcdConfig {
     /// [auth] A secret every node of the cluster shares: each call one node makes to
     /// another carries it, and a call claiming to come from a peer without it is
     /// refused. Required with `auth_db_url` (a client could otherwise pass for a peer
-    /// and skip the checks); without auth, unchecked when empty.
-    #[arg(long, required = false, default_value = "")]
+    /// and skip the checks); without auth, unchecked when empty. [secrets] Also from the
+    /// environment (`ETCDS_PEER_TOKEN`) or the config file: on the command line it is in the
+    /// process list of every local user, and said so at the start.
+    #[arg(long, required = false, default_value = "", env = "ETCDS_PEER_TOKEN", hide_env_values = true)]
     pub peer_token: String,
 
     /// [auth] Feature `auth`: the PostgreSQL database of signon's accounts, roles and
@@ -199,8 +201,9 @@ pub struct EtcdConfig {
     #[arg(long, required = false, default_value = "")]
     pub bridge_listen_user: String,
 
-    /// [bridge] That user's password.
-    #[arg(long, required = false, default_value = "")]
+    /// [bridge] That user's password. [secrets] Also from the environment
+    /// (`ETCDS_BRIDGE_LISTEN_PASSWORD`) or the config file, as `peer_token`.
+    #[arg(long, required = false, default_value = "", env = "ETCDS_BRIDGE_LISTEN_PASSWORD", hide_env_values = true)]
     pub bridge_listen_password: String,
 
     /// [bridge] The broker: amqp://, amqps://, mqtt://, mqtts://, kafka:// or
@@ -674,6 +677,29 @@ impl EtcdCliArgs {
             })
     }
 
+    /// [secrets] The settings that hold a secret and were given on the command line - where every
+    /// local user reads them in the process list: `peer_token`, `bridge_listen_password`, and
+    /// `bridge_to` or `auth_db_url` with a password in them (secrets.md W3, A6)
+    pub fn command_line_secrets(&self) -> Vec<&'static str> {
+        let password_in = |u: &str| u.split_once("://").map(|(_, r)| r).unwrap_or(u)
+            .split(['/', '?', '#']).next().and_then(|a| a.rsplit_once('@')).is_some_and(|(user, _)| user.contains(':'));
+        let mut out = Vec::new();
+        for (id, secret) in [("peer_token", !self.config.peer_token.is_empty()),
+            ("bridge_listen_password", !self.config.bridge_listen_password.is_empty()),
+            ("bridge_to", password_in(&self.config.bridge_to)),
+            ("auth_db_url", password_in(&self.config.auth_db_url))] {
+            if secret && self.given.contains(id) {
+                out.push(id);
+            }
+        }
+        out
+    }
+
+    /// [secrets] What to say at the start of each [`command_line_secrets`](Self::command_line_secrets)
+    pub fn command_line_secret_warnings(&self) -> Vec<String> {
+        self.command_line_secrets().into_iter().map(|id| tr!("cli.secret_on_command_line", setting = id)).collect()
+    }
+
     /// The config file's settings, under the ones the command line named; the
     /// rest as clap defaults them. (Before, every default overrode the file too:
     /// the merged twin held a value for each field that had a `default_value`.)
@@ -736,6 +762,20 @@ impl EtcdConfig {
 }
 #[cfg(test)]
 mod tests {
+
+    /// [secrets] a secret given on the command line is named, one from the environment is not, and
+    /// a URL counts only with a password in it (secrets.md W3)
+    #[test]
+    fn a_secret_on_the_command_line_is_named() {
+        let a = EtcdCliArgs::parse_args_from(["etcd", "--peer-token", "s3cret", "--bridge-to", "amqp://app@broker:5672"]);
+        assert_eq!(a.command_line_secrets(), vec!["peer_token"], "a user alone in bridge_to is no secret");
+        assert!(a.command_line_secret_warnings()[0].contains("ETCD-E227"));
+        let b = EtcdCliArgs::parse_args_from(["etcd", "--bridge-to", "amqp://app:pw@broker:5672", "--auth-db-url", "postgres://u:p@db/x"]);
+        assert_eq!(b.command_line_secrets(), vec!["bridge_to", "auth_db_url"]);
+        let none = EtcdCliArgs::parse_args_from(["etcd", "--name", "n1"]);
+        assert!(none.command_line_secrets().is_empty());
+    }
+
     use super::*;
 
     /// this node is left out of its own peers, its listen url written with the scheme

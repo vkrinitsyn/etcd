@@ -98,7 +98,7 @@ The settings that do something:
 | `bridge_queue`, `bridge_prefix`, `bridge_listen`, `bridge_to`, ... | | feature `bridge` ([bridge.md](bridge.md), `src/bridge/`): the node's queue or key prefix to a broker (JMS over AMQP 1.0, MQTT 5, Kafka) or an HTTP(S) endpoint (one POST per message), or JMS clients served as an AMQP peer; Started once the node serves, over its first client URL; stopped with it. A `bridge_prefix` holding a key the node serves to no remote caller (`local_only_prefix`, its exceptions aside), or a `bridge_queue` it serves to no remote consumer, is refused at start, exit code 14 - the bridge would carry it out of the node; a listener's link to such a queue is refused as it attaches. `amqps://`, `mqtts://` and `kafkas://` take `?ca=<PEM file>`, the only CAs then trusted (else the public roots); `amqps://` is TLS from its first byte (bridge.md "TLS and logins"). An embedder running `etcds::bridge::run` itself may set `Config::node` to its `EtcdNode`: watched and written in-process, no client listener to dial (bridge.md "Embedding"). Settings that make no bridge: exit code 14 (E104, E105 without the feature); a bridge that fails for good stops the node: exit code 15 (E106); one not stopped within `bridge_send_timeout` + 10 s of the signal: exit code 16 (E107). The binary's only: an embedder calling `EtcdNode::init` gets no bridge from these settings |
 | `leader` | | [coord] the leader's node uuid, set by an embedder with a leader of its own; a reconfigure moves it. Empty: the lowest node id among this node and the peers it writes to (not Spare) |
 | `lock_ttl` | 60 | [sys] the global lock timeout, seconds: the lease a lock asked with none holds (the hex after its key's last `/`), and what an embedder keeps its locks' leases at. 0 (an embedder's `..Default::default()`) is 60 |
-| `peer_token` | | [auth] a secret every node shares, on each call one node makes to another; a call with `x-peer` and without it is refused. Without auth, unchecked while empty - a client can then pass for a peer, as before |
+| `peer_token` | | [auth] a secret every node shares, on each call one node makes to another; a call with `x-peer` and without it is refused. Without auth, unchecked while empty - a client can then pass for a peer, as before Also from `ETCDS_PEER_TOKEN` or the config file: given on the command line, it is in every local user's process list, and said so at the start (ETCD-E227); the same for `bridge_listen_password` (`ETCDS_BRIDGE_LISTEN_PASSWORD`) and a password in `bridge_to` or `auth_db_url`. |
 | `auth_db_url`, `auth` | | [auth] feature `auth`: signon's PostgreSQL database, and authentication on from the start. `auth_db_url` without `peer_token` is refused at start (ETCD-E173), `auth` without `auth_db_url` too (E172), either without the feature (E174) |
 | `queue_down_timeout` | 300 | seconds a queue consumer's node may be down before its consumers count as gone (`Queues`); 0 never. An `Option`: unset is 300, also from `Default` |
 | `log_level` | `info` | `error`, `warning`, `info`, `debug` or `trace`. Anything else - `warn` included - logs critical messages only |
@@ -521,25 +521,38 @@ there to how it uses etcd is a change here.
 
 ### Leader, leases, locks and sequences - adopted (arch1_22.md part 2)
 
-ytserv builds etcds 0.25 from the sibling checkout (the workspace's `[patch.crates-io]`,
-until it is published); rppd asks ^0.25.0 with it.
+ytserv builds etcds 0.25 (published) from the sibling checkout, the workspace's
+`[patch.crates-io]`; rppd asks ^0.25.0 with it.
 
 - **The leader is YT's Boss:** `state/etcd_peers.rs` calls `set_leader(<Boss uuid>)` each
-  5 s tick (none while an election runs: the one before goes on leading). The Boss's
-  switch takes the locks and the sequences over with one load of the records; a
-  superseded etcds leader is fenced by the takeover's ballot.
+  5 s tick (none while an election runs: the one before goes on leading), and the election
+  as it is won or confirmed (`state/election.rs`). Not before this node's kept records are
+  read back (`ycoord::may_name_leader`): named earlier, a takeover went without the kept
+  leases and locks. The Boss's switch takes the locks and the sequences over with one load
+  of the records; a superseded etcds leader is fenced by the takeover's ballot.
 - **SQL locks and sequences** (`state/ycoord.rs`): the extension's `yt_advisory_lock`,
   `yt_try_advisory_lock`, `yt_advisory_unlock`, `yt_advisory_xact_lock`, `yt_nextval`,
   `yt_create_sequence` and `yt_cluster_sequences` ask ytserv by `yt_info` prefixes over the
-  unix socket (`lk+:` `lk-:` `lkc:` `lk*:` `sq:` `sq+:` `sq=:` `sq?:`). One lease per
-  PostgreSQL (`lock_ttl`), kept alive while ytserv reaches it and its postmaster start time
-  stays; the backends take turns on a name in ytserv, the head asking the leader
-  (`embed_lock`). Locks as `/.yt/advisory/<db>/<key>`, sequences as `<db>.<schema>.<name>`.
-  `<fs_dir>/ycoord.json` carries the lease and its holders across a ytserv restart.
-- **The sequences' records are kept** in each node's own `yt_config` rows, module `Q`
-  (`set_sys_keep`, prefix `seq/`): the cluster stops whole only with PostgreSQL, and its
-  sequences come back with it. Leases and lock holders are not kept: they end with
-  PostgreSQL.
+  unix socket (`lk+:` `lk-:` `lkc:` `lk*:` `sq:` `sq+:` `sq=:` `sq?:`). A cluster lock is
+  PostgreSQL's advisory lock across the nodes: held while its backend runs. One lease per
+  PostgreSQL that does not run out (`NODE_LEASE_TTL_SECS`, ten years, not `lock_ttl`): it
+  goes with PostgreSQL only - its postmaster start time changed, or PostgreSQL not running
+  (its socket's `.s.PGSQL.<port>.lock` gone or naming no process) - revoked by the tick or
+  at ytserv's start. The backends take turns on a name in ytserv, the head asking the
+  leader (`embed_lock`). Locks as `/.yt/advisory/<db>/<key>`, sequences as
+  `<db>.<schema>.<name>`. `<fs_dir>/ycoord.json` carries the lease and its holders across a
+  ytserv restart; a lease the leader does not know is taken for gone only once a leader was
+  named since the start.
+- **"Ask again" asked again:** an `unavailable` answer (`ETCD-E166` leader not reachable,
+  `ETCD-E211` no answer) is asked again for up to 15 s (`ycoord::again`) - locks, sequences,
+  the lease - and tells the ping loop (`leader_unanswered`): it pings at once, and the
+  Boss's Backup takes a leader that misses that ping for lost and takes over. Each 2 s tick
+  of a node with no lease asks the leader all the same (`embed_lease_keep(0)`).
+- **The records kept** in each node's own `yt_config` rows, module `Q` (`set_sys_keep`,
+  prefixes `seq/`, `lease/`, `lock/`): a record counts once a majority of the nodes holds it,
+  and a restart of every ytserv, PostgreSQL up, finds the sequences, the leases and the locks
+  again - a lock stays held. A record deleted stays as a deleted row (one per lock name ever
+  used: TODO).
 
 ### Approvals - not adopted yet
 

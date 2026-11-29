@@ -33,6 +33,10 @@ async fn main() -> ExitCode {
         args.config.clone()
     };
     let log = logger(&config);
+    // [secrets] a secret on the command line: said, the node starts anyway (W3)
+    for w in args.command_line_secret_warnings() {
+        slog::warn!(log, "{}", w);
+    }
     // [bridge] its settings refused before the node starts
     let bridge = match bridge(&config) {
         Ok(b) => b,
