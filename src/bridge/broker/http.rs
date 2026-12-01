@@ -158,7 +158,9 @@ impl HttpUrl {
         } else {
             format!("Basic {}", b64(format!("{}:{}", user, password).as_bytes()))
         };
-        let mut v = HeaderValue::from_str(&text).ok()?;
+        // its bytes, not a str: a token not ASCII is sent as it is (http 1.6's from_str takes visible
+        // ASCII alone); a control character - a stored secret's line end - is refused all the same
+        let mut v = HeaderValue::from_bytes(text.as_bytes()).ok()?;
         v.set_sensitive(true);
         Some(v)
     }
