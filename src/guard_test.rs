@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [auth] the peer proof and a txn's ranges, without a server
 use super::*;
 use crate::etcdpb::etcdserverpb::{request_op, Compare, DeleteRangeRequest, PutRequest, RangeRequest, RequestOp, TxnRequest};

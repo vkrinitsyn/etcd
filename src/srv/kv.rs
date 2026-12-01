@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 #[cfg(feature = "tracer")]
 use opentelemetry::trace::Tracer;
 

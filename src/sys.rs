@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [sys] The system records (owner, 2026-11-21): what the leader decides for the cluster,
 //! kept so a leader switch carries it - the leases, the lock holders and the sequences.
 //!

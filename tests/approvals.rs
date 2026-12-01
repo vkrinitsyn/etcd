@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [approve] Approvals of a queue's messages (feature `approvals`), as etcd v3 clients see them,
 //! against signon's scratch database: `SIGNON_TEST_DB`, or `signon_test` over the local socket -
 //! skipped with a note without one.

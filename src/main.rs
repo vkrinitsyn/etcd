@@ -1,9 +1,11 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 #![forbid(unsafe_code)]
 
 
 #[macro_use]
 extern crate slog;
 
+mod banner;
 use std::{fs::File, io::BufReader};
 use std::process::ExitCode;
 
@@ -15,6 +17,8 @@ use sloggers::types::{Severity, SourceLocation};
 /// etcd standalone entry point
 #[tokio::main]
 async fn main() -> ExitCode {
+    // [banner] DBinvent's, on a console run only
+    banner::show("etcds");
     // Parse whole args with clap
     let mut args = EtcdCliArgs::parse_args();
    

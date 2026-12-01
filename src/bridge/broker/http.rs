@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [bridge-http] An HTTP or HTTPS endpoint as the bridge's target (bridge.md "HTTP and
 //! HTTPS"): one POST per message, the value its body, taken when the endpoint answers 2xx.
 //! HTTP/1.1 over hyper's low-level client, which tonic already pulls in, and rustls as the

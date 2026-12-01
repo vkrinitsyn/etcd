@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Against real brokers, `cargo test --features bridge --test bridge_live -- --ignored`, each test
 //! named by its variable (a test whose variable is unset passes, saying so):
 //!

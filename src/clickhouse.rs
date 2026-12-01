@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Built-in ClickHouse consumer for queues named `/q/ch:<table>/...` or
 //! `/queue/clickhouse:<table>/...`.
 //!

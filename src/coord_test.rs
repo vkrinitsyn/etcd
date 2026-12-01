@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [coord] the leader's choice and the lock keys, without a cluster
 use super::*;
 

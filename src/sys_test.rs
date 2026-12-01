@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [sys] the records read back, the blocks a sequence hands out
 use super::*;
 

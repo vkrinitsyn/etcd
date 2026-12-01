@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Where the bridge sends: an AMQP 1.0 broker (JMS), an MQTT 5 broker, Kafka or an
 //! HTTP(S) endpoint, by the scheme of the target URL. Each tells the bridge, per message, whether
 //! the broker took it ([`Sent`]); an `Err` is a connection that no longer

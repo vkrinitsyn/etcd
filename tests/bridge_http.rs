@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [bridge-http] End to end, an HTTP(S) endpoint as the target: a small server of its own,
 //! answering as a test says, and an etcds node in-process. Each test checks what reached
 //! the endpoint, and whether the message was acknowledged in etcd.

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! A delivery as a CloudEvent (CloudEvents 1.0), in binary content mode: the
 //! value is the event's data as it is, and the attributes ride beside it -
 //! each protocol binding names them its own way.

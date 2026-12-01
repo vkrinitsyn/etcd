@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [coord] What one node decides for the whole cluster (owner, 2026-11-21): the leader,
 //! and on it the leases and the locks.
 //!

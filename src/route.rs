@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [q-route] Where a queue's messages go, and how few hops it takes.
 //!
 //! Implements `queue-p2p-route.md`. Two registries, both ordinary replicated KV

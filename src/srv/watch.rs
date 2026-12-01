@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 use crate::cluster::{EtcdNode, WatcherId};
 use crate::etcdpb::etcdserverpb::watch_server::Watch;
 use crate::etcdpb::etcdserverpb::{

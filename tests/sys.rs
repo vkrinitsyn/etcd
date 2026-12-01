@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [sys] Sequences and the system records (owner, 2026-11-21): on one node, on two - a
 //! follower's numbers from the leader, a leader switch going on above the high-water mark
 //! - and through an embedder's store.

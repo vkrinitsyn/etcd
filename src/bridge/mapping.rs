@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! An etcd queue delivery as an AMQP 1.0 message a JMS client reads.
 //!
 //! The JMS side follows the AMQP JMS Mapping (OASIS amqp-bindmap-jms v1.0), the

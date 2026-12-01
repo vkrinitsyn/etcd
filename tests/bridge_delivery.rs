@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! End to end, in-process: an etcds node, a minimal AMQP 1.0 broker (fe2o3's
 //! acceptor) that settles as each test tells it, and the bridge between them.
 //! A message is acknowledged when it is gone from the queue: a consumer

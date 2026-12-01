@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [otel] etcds' instruments (yt-pgxt resilience.md phase 3), on the meter its host
 //! hands it (`EtcdMgmtEvent::Meter`); none, and nothing is recorded.
 //!

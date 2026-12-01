@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! MQTT 5: each delivery is published QoS 1 to `{address}/{key}` and taken
 //! when the broker's PUBACK says so.
 //!

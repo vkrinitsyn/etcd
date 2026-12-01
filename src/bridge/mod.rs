@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [bridge] Feature `bridge` (bridge.md): this node's queue or key prefix sent to
 //! a broker or an HTTP(S) endpoint, or JMS clients served as an AMQP peer. [`node`] reads the
 //! `bridge_*` settings for the binary; [`broker`] holds the brokers, [`listener`]

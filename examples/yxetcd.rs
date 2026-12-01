@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! `yxetcd` - a tiny etcd v3 client for testing a LIVE cluster node.
 //!
 //! The crate's own tests (`tests/client.rs`, `tests/queue.rs`, …) start an

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! End to end, when things go wrong: etcd away at the start or in the middle
 //! (a proxy between, cut or refusing), a broker that drops the connection,
 //! answers nothing, or answers `modified`. Each test checks the message is

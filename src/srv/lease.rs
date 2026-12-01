@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [coord] The Lease service (owner, 2026-11-21): granted, kept alive and expired on the
 //! leader (`coord.rs`); another node sends the call on to it. A grant and a revoke are
 //! replicated to every peer, so any node checks a put's lease and a new leader holds

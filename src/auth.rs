@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [auth] The Auth API on signon's accounts (feature `auth`, owner, 2026-11-21).
 //!
 //! signon owns the accounts: an etcd user is a signon account, named by its address;

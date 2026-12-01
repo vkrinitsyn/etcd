@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Key-prefix policy: which keys stay on this node, and which are served only
 //! to a local caller.
 //!

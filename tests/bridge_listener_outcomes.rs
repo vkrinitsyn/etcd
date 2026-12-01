@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The listener against what a JMS client may do: take several before it
 //! acknowledges, release, reject, give no credit, log in wrong, ask for a
 //! queue that is no queue. A message is acknowledged in etcd only when the

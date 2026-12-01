@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The listener, in-process: an etcds node, the bridge listening for AMQP
 //! clients, and fe2o3 as the client - a JMS consumer would attach the same
 //! receiver link. A message is acknowledged in etcd when the client accepts it.

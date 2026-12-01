@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [coord] The Lock service (owner, 2026-11-21): a lock per name, queued on the leader
 //! (`coord.rs`), first come first served. `Lock(name, lease)` answers once the lock is
 //! this caller's, with its key `name/<lease hex>` - put then, with the lease: the lease

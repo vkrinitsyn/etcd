@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Kafka: each delivery is one record on the topic `address`, produced with
 //! `acks=all` and taken when the leader answers with its offset.
 //!

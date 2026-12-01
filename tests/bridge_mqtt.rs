@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [bridge] End to end, MQTT 5 with no broker to install: a small one of its own that speaks
 //! the packets the bridge uses - CONNECT, PUBLISH at QoS 1, PINGREQ, DISCONNECT - and answers
 //! each PUBLISH with the reason a test says. tests/bridge_live.rs is the same against real

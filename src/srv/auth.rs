@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [auth] The Auth service (owner, 2026-11-21). With the `auth` feature and
 //! `auth_db_url`, signon's accounts, roles and permissions (`auth.rs`); without them,
 //! every call answers `unimplemented`, as before.

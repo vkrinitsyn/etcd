@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [bridge] The binary's bridge (feature `bridge`): the `bridge_*`
 //! settings as flags and in the config file, a queue and a key prefix sent to a
 //! broker, the AMQP listener, stopped with the node by SIGTERM and SIGINT, and the

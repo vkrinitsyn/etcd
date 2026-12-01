@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 use std::collections::HashSet;
 use std::io::{BufReader, Read};
 use clap::Parser;

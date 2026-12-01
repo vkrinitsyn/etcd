@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 use std::hash::{Hash, Hasher};
 use std::pin::Pin;
 use prost::Message;

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The standalone `etcds` binary (agent.md, "Running it standalone"): the
 //! config file and flags it reads, the exit codes it reports, and the signals
 //! that stop it.

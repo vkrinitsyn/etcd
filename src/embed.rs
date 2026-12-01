@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [embed] Leases and locks for the embedder, in process (owner, 2026-11-21; YT Cluster's
 //! `yt_advisory_lock`): what the Lease and Lock services do, as a call of this node's own -
 //! sent on to the leader as a peer's call is, with the cluster's `peer_token`, and none of a

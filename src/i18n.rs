@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [i18n] The language of etcds's messages - errors, log lines, the command line's help.
 //!
 //! The first of: [set_lang]; the `lang` value of the logger given to

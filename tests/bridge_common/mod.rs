@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! What the end-to-end suites share: an etcds node in-process, a minimal AMQP
 //! 1.0 broker that settles as a test says, a TCP proxy that can drop and refuse
 //! connections - a peer that goes away - and the bridge's log lines.

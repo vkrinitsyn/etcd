@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 #![allow(dead_code)]
 //! The service surface as agent.md's "Supported API" table describes it, seen
 //! by an etcd v3 client: what answers, what answers `unimplemented`, and what

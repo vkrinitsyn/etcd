@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [embed] the embedder's leases and locks, in process
 use super::*;
 use crate::queue::node_tests::node;

@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [coord] Lease and Lock as an etcd v3 client sees them (owner, 2026-11-21): on one
 //! node, then on two peered nodes - a call on the node that is not the leader sent on
 //! to it, the leases on both, and a leader that changes taking them over.

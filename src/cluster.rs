@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 use crate::cli::EtcdConfig;
 use crate::etcdpb::etcdserverpb::kv_server::{Kv, KvServer};
 use crate::etcdpb::etcdserverpb::ResponseHeader;

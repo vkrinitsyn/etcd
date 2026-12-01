@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! The bridge as the AMQP 1.0 peer itself: JMS clients connect to it, with no
 //! broker between. A receiver link on address `{queue}` - a JMS consumer of the
 //! queue `{queue}` - is an etcd consumer of `/q/{queue}` of its own, and the

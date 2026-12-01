@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! AMQP 1.0, for JMS: the message shape is [`crate::bridge::mapping`]. A delivery is
 //! sent unsettled and the broker's outcome decides: `accepted` is taken, a
 //! rejection as malformed or too large is for good, anything else is retried.

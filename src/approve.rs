@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [approve] Approvals of a queue's messages (feature `approvals`): the permission counter.
 //!
 //! A queue with an approval definition is gated. A message put to it is held, not handed to a

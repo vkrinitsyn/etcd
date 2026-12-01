@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [auth] What every call is checked for (owner, 2026-11-21), before anything is done:
 //!
 //! - **A peer's call** - one carrying `x-peer` - carries the cluster's `peer_token` too,

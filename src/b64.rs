@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! Minimal base64 for the Basic auth header - not worth a dependency.
 
 pub(crate) fn b64(input: &[u8]) -> String {

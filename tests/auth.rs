@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [auth] The Auth API on signon (feature `auth`, owner, 2026-11-21), as an etcd v3 client
 //! sees it, against signon's scratch database: `SIGNON_TEST_DB`, or `signon_test` over the
 //! local socket - skipped with a note without one.

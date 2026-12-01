@@ -1,3 +1,4 @@
+// Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
 //! [bridge] The bridge in the binary, from the `bridge_*` settings: over the
 //! node's first client URL; src/main.rs starts it once the node serves and stops
 //! it on the signal that stops the node.
