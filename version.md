@@ -1,1 +1,1 @@
-0.25.1 - the peer token and the bridge's password from the environment; a secret on the command line warned of
+0.25.2 - a stopped leader gives way, a restarted one comes back; a write counts once a majority of the nodes holds it, this node included; a node announcing itself before it serves is dialled again; keys_only answers the keys alone

@@ -1,6 +1,6 @@
 [package]
 name = "etcds"
-version = "0.25.1"
+version = "0.25.2"
 authors = ["Vladimir Krinitsyn <v.krinitsyn@gmail.com>", "support@dbinvent.com"]
 edition = "2024"
 readme = "README.md"

@@ -189,6 +189,12 @@ impl EtcdNode {
     /// node that is not the leader any more answers `unavailable`, and the client asks
     /// again. So is a leader this node holds no peer for, or only a Spare one.
     pub(crate) async fn route_to_leader(&self, fwd: bool) -> Result<Option<Channel>, Status> {
+        Ok(self.route_to_leader_id(fwd).await?.map(|(ch, _)| ch))
+    }
+
+    /// [failover] As `route_to_leader`, with the leader's id: what a call sent on there answers
+    /// is laid to it (`forwarded`)
+    pub(crate) async fn route_to_leader_id(&self, fwd: bool) -> Result<Option<(Channel, NodeId)>, Status> {
         let leader = self.leader().await;
         if leader == self.node_id {
             // a node that has just become the leader takes over before it answers, not
@@ -203,10 +209,24 @@ impl EtcdNode {
         if let Some(p) = peers.handle(leader).await {
             let p = p.lock().await;
             if p.state != PeerState::Spare {
-                return Ok(Some(p.channel.clone()));
+                return Ok(Some((p.channel.clone(), leader)));
             }
         }
         Err(Status::unavailable(tr!("coord.leader_down", id = leader)))
+    }
+
+    /// [failover] A call sent on to `leader`, and what it answered: when its connection failed -
+    /// unavailable, and no ETCD-E code, so not the leader's own answer - that peer turns Spare
+    /// and the next call goes to the next leader. A stopped leader stayed the leader until a
+    /// write to it timed out: with no write, every lease and lock call went to it and failed.
+    /// It is back once it announces itself again (`member_add`).
+    pub(crate) async fn forwarded<T>(&self, leader: NodeId, r: Result<T, Status>) -> Result<T, Status> {
+        if let Err(e) = &r
+            && e.code() == tonic::Code::Unavailable
+            && !e.message().starts_with("ETCD-") {
+            self.peers.read().await.demote_to_spare(leader, &self.log).await;
+        }
+        r
     }
 
     /// [coord] `msg` as a call from this node to a peer, marked `mark` ([`XFWD`] or

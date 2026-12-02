@@ -1,0 +1,72 @@
+name: e2e
+
+# [e2e] End to end, as a user runs it: three `etcds` nodes of one cluster, each a process of its
+# own, driven by etcd's own etcdctl and by the etcd client crate (tests/e2e_cluster.rs), a node
+# killed and started again, the leader stopped (e2e/run.sh says what is asserted).
+#
+# One line coverage of it all: the tests with every feature (as ci.yml's coverage job) and the
+# binary the e2e runs are built for coverage (cargo llvm-cov show-env), and one report covers
+# both. The gate: ci.yml's 90% of the lines, the generated src/etcdpb counted.
+on:
+  push:
+    branches-ignore: ["dependabot/**"]   # their pull request runs it
+  pull_request:
+  workflow_dispatch:
+  schedule:
+    - cron: "10 8 * * *"
+
+permissions:
+  contents: read
+
+jobs:
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 21   # an estimate of 14 min, a cold build, + 50%
+    # [auth] signon's database, so the auth feature's tests run, as in ci.yml
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: signon_test
+        ports: ["5432:5432"]
+        options: --health-cmd pg_isready --health-interval 5s --health-timeout 5s --health-retries 10
+    env:
+      SIGNON_TEST_DB: postgres://postgres:postgres@localhost:5432/signon_test
+      ETCD_VERSION: v3.5.17          # etcdctl, the e2e's client: etcd's own release
+      E2E_CARGO_FEATURES: --all-features
+      E2E_WORK: ${{ github.workspace }}/e2e-work
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov
+      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+      - name: etcdctl, from etcd's release
+        run: |
+          curl -fsSL "https://github.com/etcd-io/etcd/releases/download/$ETCD_VERSION/etcd-$ETCD_VERSION-linux-amd64.tar.gz" \
+            | tar -xz -C "$RUNNER_TEMP" --strip-components=1 "etcd-$ETCD_VERSION-linux-amd64/etcdctl"
+          echo "ETCDCTL=$RUNNER_TEMP/etcdctl" >> "$GITHUB_ENV"
+      # one step, so the coverage environment holds from the build to the report
+      - name: the tests and the end to end, built for coverage
+        run: |
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo llvm-cov clean --workspace
+          cargo test --all-features --no-fail-fast
+          cargo build --all-features --bins
+          e2e/run.sh
+          cargo llvm-cov report --lcov --output-path lcov-e2e.info
+          cargo llvm-cov report --summary-only | tail -3
+      - name: coverage check, unit and end to end, 90% of the lines
+        run: |
+          source <(cargo llvm-cov show-env --export-prefix)
+          cargo llvm-cov report --summary-only --fail-under-lines 90 | tail -1
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: e2e-work
+          path: e2e-work/
+          if-no-files-found: ignore

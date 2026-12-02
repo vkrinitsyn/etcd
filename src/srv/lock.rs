@@ -26,12 +26,12 @@ impl Lock for EtcdNode {
         }
         // [embed] answered at once: granted, or refused while held or waited for
         let try_only = has(&meta, crate::embed::XTRY);
-        if let Some(ch) = self.route_to_leader(has(&meta, XFWD)).await? {
+        if let Some((ch, leader)) = self.route_to_leader_id(has(&meta, XFWD)).await? {
             let mut call = self.peer_call(r, XFWD, Some(&meta)).await;
             if try_only {
                 call.metadata_mut().insert(crate::embed::XTRY, tonic::metadata::MetadataValue::from_static("1"));
             }
-            return LockClient::new(ch).lock(call).await;
+            return self.forwarded(leader, LockClient::new(ch).lock(call).await).await;
         }
         let mut r = r;
         // [sys] the global lock timeout: a lock asked with no lease holds one of `lock_ttl`
@@ -130,8 +130,8 @@ impl Lock for EtcdNode {
         let key = request.get_ref().key.clone();
         self.check_call(request.metadata(), Some((&key, &[], crate::coord::WRITE))).await?;
         let (meta, _, r) = request.into_parts();
-        if let Some(ch) = self.route_to_leader(has(&meta, XFWD)).await? {
-            return LockClient::new(ch).unlock(self.peer_call(r, XFWD, Some(&meta)).await).await;
+        if let Some((ch, leader)) = self.route_to_leader_id(has(&meta, XFWD)).await? {
+            return self.forwarded(leader, LockClient::new(ch).unlock(self.peer_call(r, XFWD, Some(&meta)).await).await).await;
         }
         // the names `key` holds: in the queues, else by the records (a holder from before)
         let mut names: Vec<Vec<u8>> = self.coord.locks.lock().unwrap_or_else(|p| p.into_inner()).iter()

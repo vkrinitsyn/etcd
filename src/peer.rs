@@ -640,6 +640,26 @@ impl EtcdCluster {
         false
     }
 
+    /// [failover] The Spare peers among `urls` that announced themselves again: back, syncing
+    /// (InProgress, Online once a write reaches them). Without it a peer turned Spare - a
+    /// timed-out write, a leader a call could not reach - stayed so after it restarted: the
+    /// others took another leader while it, the lowest id again, took itself for one.
+    pub(crate) async fn back(&self, urls: &HashSet<&str>, log: &Logger) -> usize {
+        let mut n = 0;
+        for p in &self.peers {
+            let mut node = p.lock().await;
+            if node.state == PeerState::Spare && urls.contains(node.conn.as_str()) {
+                info!(log, "{}{}", LP, tr!("peer.state", peer = node.conn, id = node.peer_id, state = "InProgress"));
+                node.state = PeerState::InProgress;
+                n += 1;
+            }
+        }
+        if n > 0 {
+            self.joined.notify_one();
+        }
+        n
+    }
+
     /// Promote an InProgress peer to Online (fully synced).
     pub(crate) async fn promote_to_online(&self, peer_id: NodeId, log: &Logger) -> bool {
         for p in &self.peers {
@@ -654,8 +674,7 @@ impl EtcdCluster {
         false
     }
 
-    /// Demote a peer back to Spare.
-    #[allow(dead_code)] // part of the peer state machine, not wired up yet
+    /// Demote a peer back to Spare: [failover] a leader a call could not reach (`forwarded`).
     pub(crate) async fn demote_to_spare(&self, peer_id: NodeId, log: &Logger) -> bool {
         for p in &self.peers {
             let mut node = p.lock().await;
@@ -998,11 +1017,34 @@ impl BroadcastPlan {
             self.joined.notify_one();
         }
 
-        if quorum_total == 0 || ok_count as f32 > half {
+        if committed(ok_count, quorum_total) {
             Ok(())
         } else {
             Err(Status::aborted(tr!("peer.quorum")))
         }
+    }
+}
+
+/// [quorum] A write counts once a majority of the nodes holds it, this one included: `ok` of the
+/// `online` peers took it, and this node has it. Three nodes need one peer - one down, writes go
+/// on; two need both; a lone node itself. (More than half of the peers alone was asked before:
+/// three nodes needed both peers, and the first write after one died failed - ETCD-E040.)
+pub(crate) fn committed(ok: u32, online: usize) -> bool {
+    (ok as usize + 1) * 2 > online + 1
+}
+
+#[cfg(test)]
+mod quorum_tests {
+    use super::committed;
+
+    /// [quorum] a majority of the nodes, this one counted
+    #[test]
+    fn a_write_counts_once_a_majority_of_the_nodes_holds_it() {
+        assert!(committed(0, 0), "a lone node");
+        assert!(committed(1, 1) && !committed(0, 1), "two nodes: both");
+        assert!(committed(1, 2), "three nodes: one peer - the other may be down");
+        assert!(!committed(0, 2), "three nodes: this one alone is no majority");
+        assert!(committed(2, 4) && !committed(1, 4), "five nodes: two peers");
     }
 }
 
@@ -1113,6 +1155,42 @@ mod state_tests {
         assert_eq!(b.kv_get(b"/shared/k").await.as_deref(), Some(&b"1"[..]), "loaded at start");
         assert_eq!(b.kv_get(b"/mine/k").await, None, "a local key is not copied");
         assert_eq!(b.get_peer_urls().await, a_url);
+    }
+
+    /// [join] A node announces itself before it serves, so the peer's dial back can find nothing
+    /// yet: it is dialled again, and held once it serves - else the peer never writes to it.
+    #[tokio::test]
+    async fn a_node_announced_before_it_serves_is_held_once_it_does() {
+        let (a, a_url) = served(A, cfg(A, "", "")).await;
+        let port = free_port();
+        let b_url = format!("http://127.0.0.1:{}", port);
+        // B's init announces it to A, nothing listening at B's url yet
+        let b = init(cfg(B, &format!("127.0.0.1:{}", port), &a_url)).await;
+        b.serve().await.unwrap();
+        assert!(until(|| async { a.get_peer_urls().await.contains(b_url.as_str()) }).await,
+            "A holds B once B serves: {}", a.get_peer_urls().await);
+    }
+
+    /// [failover] A leader a call sent on cannot reach - its connection failed - turns Spare, so
+    /// the next call goes to the next leader; the leader's own unavailable answer (an ETCD-E code)
+    /// does not. Announcing itself again, as a restart does, it is back - syncing.
+    #[tokio::test]
+    async fn a_leader_a_call_cannot_reach_turns_spare_and_is_back_once_it_announces() {
+        use crate::etcdpb::etcdserverpb::cluster_server::Cluster as _;
+        use crate::etcdpb::etcdserverpb::MemberAddRequest;
+        let (a, a_url) = served(A, cfg(A, "", "")).await;
+        let (b, _) = served(B, cfg(B, "", &a_url)).await;
+        let a_id = a.node_id;
+        let state = || async {
+            b.peers.read().await.peer_info().await.into_iter().find(|(id, _, _)| *id == a_id).map(|(_, _, s)| s)
+        };
+        assert!(state().await.is_some() && state().await != Some(PeerState::Spare), "B holds A");
+        let _ = b.forwarded::<()>(a_id, Err(tonic::Status::unavailable("ETCD-E205 no majority"))).await;
+        assert_ne!(state().await, Some(PeerState::Spare), "the leader's own answer");
+        let _ = b.forwarded::<()>(a_id, Err(tonic::Status::unavailable("tcp connect error"))).await;
+        assert_eq!(state().await, Some(PeerState::Spare), "its connection failed");
+        b.member_add(tonic::Request::new(MemberAddRequest { peer_ur_ls: vec![a_url.clone()], ..Default::default() })).await.unwrap();
+        assert_eq!(state().await, Some(PeerState::InProgress), "announced again: back, syncing");
     }
 
     /// A node that can reach no more than half its peers refuses to start.

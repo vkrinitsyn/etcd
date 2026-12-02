@@ -132,6 +132,18 @@ impl EtcdNode {
         k >= key && k < range_end
     }
 
+    /// [range] `keys_only`: the keys, their values left empty - as etcd answers it (`etcdctl get
+    /// --keys-only`); it printed each value too
+    #[inline]
+    fn keys_only(mut kvs: Vec<KeyValue>, keys_only: bool) -> Vec<KeyValue> {
+        if keys_only {
+            for kv in kvs.iter_mut() {
+                kv.value.clear();
+            }
+        }
+        kvs
+    }
+
     pub(crate) async fn get_impl(&self, request: Request<RangeRequest>) -> Result<Response<RangeResponse>, Status> {
         let r = request.into_inner();
 
@@ -163,6 +175,7 @@ impl EtcdNode {
             }
             let more = (hits.len() as i64) < count;
             let kvs = if r.count_only { vec![] } else { hits.into_iter().map(|v| v.into()).collect() };
+            let kvs = Self::keys_only(kvs, r.keys_only);
             return Ok(Response::new(RangeResponse { header: None, count, kvs, more }));
         }
 
@@ -180,7 +193,7 @@ impl EtcdNode {
         Ok(Response::new( RangeResponse {
             header: None,
             count: kvs.len() as i64,
-            kvs,
+            kvs: Self::keys_only(kvs, r.keys_only),
             more: false,
         }))
     }
@@ -581,6 +594,7 @@ impl EtcdNode {
                 }
                 let more = (hits.len() as i64) < count;
                 let kvs: Vec<KeyValue> = if r.count_only { vec![] } else { hits.into_iter().map(|v| v.into()).collect() };
+                let kvs = Self::keys_only(kvs, r.keys_only);
                 ResponseOp {
                     response: Some(response_op::Response::ResponseRange(RangeResponse {
                         header: None, count, kvs, more,

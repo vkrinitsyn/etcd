@@ -120,6 +120,17 @@ async fn a_dead_letter_put_that_fails_keeps_the_message() {
     assert!(!lines.any("put on dead-letter queue"));
     proxy.resume();
     assert!(lines.wait_for("put on dead-letter queue bad-dlq", Duration::from_secs(30)).await, "dead-lettered once etcd is back");
+    // that line comes before the original's acknowledgement (give_up): a bridge stopped at once
+    // could leave the original on its queue - wait for the delete too (`acknowledged <key>`)
+    let acked = async {
+        loop {
+            if lines.0.lock().unwrap().iter().any(|l| l.starts_with("acknowledged ")) {
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(50)).await;
+        }
+    };
+    assert!(tokio::time::timeout(Duration::from_secs(10), acked).await.is_ok(), "and the original acknowledged");
     stop(b).await;
     assert_eq!(drain(&etcd, "bad-dlq", Duration::from_secs(2)).await, vec![b"bad one".to_vec()]);
     assert!(drain(&etcd, "bad", Duration::from_secs(1)).await.is_empty());

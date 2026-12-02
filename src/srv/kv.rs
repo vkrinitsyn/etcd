@@ -334,6 +334,22 @@ mod remote_tests {
         assert_eq!(r.count, 3, "loopback counts everything");
     }
 
+    /// [range] `keys_only` answers the keys, no value - a range and one key alike
+    #[tokio::test]
+    async fn keys_only_answers_the_keys_without_their_values() {
+        let n = node().await;
+        let range = RangeRequest { key: b"/".to_vec(), range_end: b"\0".to_vec(), keys_only: true, ..Default::default() };
+        let r = n.range(from(NEAR, Request::new(range))).await.unwrap().into_inner();
+        assert_eq!(r.count, 3);
+        assert!(r.kvs.iter().all(|kv| kv.value.is_empty() && !kv.key.is_empty()), "{:?}", r.kvs);
+        let one = RangeRequest { key: b"/open/c".to_vec(), keys_only: true, ..Default::default() };
+        let r = n.range(from(NEAR, Request::new(one))).await.unwrap().into_inner();
+        assert_eq!((r.count, r.kvs[0].key.as_slice(), r.kvs[0].value.is_empty()), (1, &b"/open/c"[..], true));
+        // without it, the values
+        let r = n.range(from(NEAR, Request::new(get("/open/c", "", false)))).await.unwrap().into_inner();
+        assert_eq!(r.kvs[0].value, b"v");
+    }
+
     #[tokio::test]
     async fn a_remote_caller_cannot_write_or_delete_a_local_only_key() {
         let n = node().await;

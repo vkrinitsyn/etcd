@@ -29,7 +29,12 @@ It is not etcd, and the differences decide what it can be used for:
 - **Replication is a broadcast, not consensus.** A put or delete is applied on the
   node that took it and then sent to every peer, and the last write a node
   receives wins. There are no revisions: a watch starts from now, and `compact`
-  answers and does nothing.
+  answers and does nothing - so etcd's client-side mutex (etcdctl `lock`, the Go client's
+  `concurrency` package), which orders waiters by revision, is no client of etcds: the Lock
+  service is. A write counts once a majority of the nodes holds it, this node included,
+  of the peers it writes to (not Spare): three nodes need one peer, two need both - else it
+  fails, ETCD-E040, and a peer that timed out turns Spare. A node announcing itself before it
+  serves is dialled again until it answers (`member_add`).
 - **Peers must share a cluster uuid.** With `cluster` empty, a node invents one of
   its own, no peer accepts it, and its store is local to that node - it says so
   at start, at error level.
@@ -116,7 +121,10 @@ Every other field is etcd's, accepted for compatibility and unused.
   embedder's leader, a network split may have one on each side. `status` says it.
 - **A call on another node is sent on to the leader** (header `x-etcds-fwd`, with the
   client's token). A node that is not the leader any more answers `unavailable` (ETCD-E165),
-  as does one whose leader it holds no peer for (E166): the client asks again.
+  as does one whose leader it holds no peer for (E166): the client asks again. A call whose
+  connection to the leader fails (unavailable, no ETCD-E code) turns that peer Spare: the next
+  call goes to the next leader. A Spare peer that announces itself again (`member_add`, as a
+  restarted node does) is back, syncing - the leader again when its id is the lowest [failover].
 - **Leases.** Granted, kept alive and expired on the leader alone, one clock; the id is
   random and positive unless asked for. A grant and a revoke are replicated to every peer
   (`x-etcds-rep`) before they answer, so a put with the lease right after works on any node,

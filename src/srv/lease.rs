@@ -88,8 +88,8 @@ impl Lease for EtcdNode {
             self.coord.leases.write().await.insert(r.id, Held { granted_ttl: r.ttl, deadline });
             return Ok(Response::new(LeaseGrantResponse { header: Some(self.response_header()), id: r.id, ttl: r.ttl, error: String::new() }));
         }
-        if let Some(ch) = self.route_to_leader(has(&meta, XFWD)).await? {
-            return LeaseClient::new(ch).lease_grant(self.peer_call(r, XFWD, Some(&meta)).await).await;
+        if let Some((ch, leader)) = self.route_to_leader_id(has(&meta, XFWD)).await? {
+            return self.forwarded(leader, LeaseClient::new(ch).lease_grant(self.peer_call(r, XFWD, Some(&meta)).await).await).await;
         }
         let (id, ttl) = self.grant_lease_here(r.id, r.ttl).await?;
         Ok(Response::new(LeaseGrantResponse { header: Some(self.response_header()), id, ttl, error: String::new() }))
@@ -112,8 +112,8 @@ impl Lease for EtcdNode {
             self.coord.changed.notify_waiters();
             return Ok(Response::new(LeaseRevokeResponse { header: Some(self.response_header()) }));
         }
-        if let Some(ch) = self.route_to_leader(has(&meta, XFWD)).await? {
-            return LeaseClient::new(ch).lease_revoke(self.peer_call(r, XFWD, Some(&meta)).await).await;
+        if let Some((ch, leader)) = self.route_to_leader_id(has(&meta, XFWD)).await? {
+            return self.forwarded(leader, LeaseClient::new(ch).lease_revoke(self.peer_call(r, XFWD, Some(&meta)).await).await).await;
         }
         if !self.coord.leases.read().await.contains_key(&r.id) {
             return Err(Status::not_found(tr!("lease.not_found", id = r.id)));
@@ -130,7 +130,7 @@ impl Lease for EtcdNode {
     async fn lease_keep_alive(&self, request: Request<Streaming<LeaseKeepAliveRequest>>) -> LeaseKeepAliveResult<ResponseStream> {
         self.check_call(request.metadata(), None).await?;
         let (meta, _, mut incoming) = request.into_parts();
-        if let Some(ch) = self.route_to_leader(has(&meta, XFWD)).await? {
+        if let Some((ch, leader)) = self.route_to_leader_id(has(&meta, XFWD)).await? {
             let (tx, rx) = tokio::sync::mpsc::channel::<LeaseKeepAliveRequest>(16);
             tokio::spawn(async move {
                 while let Some(Ok(r)) = incoming.next().await {
@@ -140,7 +140,7 @@ impl Lease for EtcdNode {
                 }
             });
             let call = self.peer_call(tokio_stream::wrappers::ReceiverStream::new(rx), XFWD, Some(&meta)).await;
-            let answers = LeaseClient::new(ch).lease_keep_alive(call).await?.into_inner();
+            let answers = self.forwarded(leader, LeaseClient::new(ch).lease_keep_alive(call).await).await?.into_inner();
             return Ok(Response::new(Box::pin(answers) as ResponseStream));
         }
         let (tx, rx) = tokio::sync::mpsc::channel::<Result<LeaseKeepAliveResponse, Status>>(16);
@@ -175,8 +175,8 @@ impl Lease for EtcdNode {
         if r.keys {
             self.check_lease_keys(&meta, r.id, crate::coord::READ).await?;
         }
-        if let Some(ch) = self.route_to_leader(has(&meta, XFWD)).await? {
-            return LeaseClient::new(ch).lease_time_to_live(self.peer_call(r, XFWD, Some(&meta)).await).await;
+        if let Some((ch, leader)) = self.route_to_leader_id(has(&meta, XFWD)).await? {
+            return self.forwarded(leader, LeaseClient::new(ch).lease_time_to_live(self.peer_call(r, XFWD, Some(&meta)).await).await).await;
         }
         let held = self.coord.leases.read().await.get(&r.id).cloned();
         let Some(l) = held else {

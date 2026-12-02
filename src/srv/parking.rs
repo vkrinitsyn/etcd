@@ -10,6 +10,10 @@ use crate::etcdpb::v3electionpb::{CampaignRequest, CampaignResponse, LeaderReque
 use crate::etcdpb::v3electionpb::election_server::Election;
 use crate::peer::PeerState;
 
+/// [join] An announcing node not answering yet is dialled again this often, so many times (30 s)
+const JOIN_RETRY_EVERY: std::time::Duration = std::time::Duration::from_millis(500);
+const JOIN_RETRIES: usize = 60;
+
 /// what an API etcds does not implement answers, with its code
 fn unimplemented() -> Status {
     Status::unimplemented(tr!("srv.unimplemented"))
@@ -56,7 +60,30 @@ impl Cluster for EtcdNode {
         let ma = request.into_inner();
         let peers: HashSet<&str> = HashSet::from_iter(ma.peer_ur_ls.iter().map(|p| p.as_str()));
         // [lockup] dialled with the peer lock released - it dials back the caller
-        self.add_peers(peers).await;
+        self.add_peers(peers.clone()).await;
+        // [failover] one held, and Spare, that announces itself again has restarted: back
+        self.peers.read().await.back(&peers, &self.log).await;
+        // [join] A node announces itself as it starts (init), before it serves: the dial back
+        // above can find nothing there yet. Not held, it would never be written to - the
+        // cluster's first node, which learns of the others from their announce alone, kept
+        // every key to itself. Dialled again, a while, until it answers.
+        let missing = self.peers.read().await.not_held(peers).await;
+        if !missing.is_empty() {
+            let node = self.clone();
+            tokio::spawn(async move {
+                for _ in 0..JOIN_RETRIES {
+                    tokio::time::sleep(JOIN_RETRY_EVERY).await;
+                    let want: HashSet<&str> = missing.iter().map(|u| u.as_str()).collect();
+                    if node.add_peers(want.clone()).await > 0 {
+                        // [q-registry] as below: the peer now held gets this node's registry
+                        node.peers.read().await.joined().notify_one();
+                    }
+                    if node.peers.read().await.not_held(want).await.is_empty() {
+                        break;
+                    }
+                }
+            });
+        }
         // [q-registry] A node announcing itself has just started, or just
         // connected: of this node's queue registry it holds nothing, or what a
         // restart left of it. Write it again - also when the caller is a peer
