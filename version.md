@@ -1,1 +1,1 @@
-0.25.2 - a stopped leader gives way, a restarted one comes back; a write counts once a majority of the nodes holds it, this node included; a node announcing itself before it serves is dialled again; keys_only answers the keys alone
+0.25.3 - dependencies raised: schema_guard_tokio 2.6.1, schema_guard_tokio 2.6.2, signon 1.2.1
