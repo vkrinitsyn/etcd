@@ -1,1 +1,1 @@
-0.25.3 - dependencies raised: schema_guard_tokio 2.6.1, schema_guard_tokio 2.6.2, signon 1.2.1
+0.25.4 - dependencies raised: signon 1.2.1, signon 1.3.0
