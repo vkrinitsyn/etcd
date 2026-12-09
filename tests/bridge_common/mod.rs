@@ -24,8 +24,21 @@ use uuid::Uuid;
 
 pub type Got = Message<Body<Value>>;
 
+/// A port for a listener of these tests: below Linux's ephemeral range (32768-60999), so no
+/// outgoing connection takes it between this check and the bind - a port 0 gave, released, could be
+/// (etcds then fails to serve and exits 10) - and never the same one twice in a run, the tests
+/// running in parallel: from an offset of the process id, each call the next port that binds.
 pub fn free_port() -> u16 {
-    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+    static NEXT: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+    let start = std::process::id() % 12000;
+    loop {
+        let n = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        assert!(n < 12000, "no free port in 20000-31999");
+        let port = 20000 + ((start + n) % 12000) as u16;
+        if std::net::TcpListener::bind(("127.0.0.1", port)).is_ok() {
+            return port;
+        }
+    }
 }
 
 /// An etcds node on `addr`, ready.
