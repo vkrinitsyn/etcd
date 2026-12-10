@@ -155,8 +155,8 @@ terms or conditions.
 ## End-to-end tests
 
 The etcd API v3 surface a YT Cluster node exposes, built on this crate, is tested
-from the yt-cluster-tests repository (DBinvent/yt-cluster-tests) next to this one:
-`yt-cluster-tests/topology/93_etcd.sh` drives a seven-node docker cluster with the
+from the yt-cluster-lite/tests repository (DBinvent/yt-cluster-lite) next to this one:
+`yt-cluster-lite/tests/topology/93_etcd.sh` drives a seven-node docker cluster with the
 `yxetcd` example of this repository (`cargo build --release --example yxetcd`).
-`yt-cluster-tests/nightly/nightly.sh` builds that example and runs the suite every
+`yt-cluster-lite/tests/nightly/nightly.sh` builds that example and runs the suite every
 night this repository (or another watched one) changed.

@@ -490,7 +490,7 @@ there to how it uses etcd is a change here.
   - A prefix: the leader watches it and applies the puts in their order; a delete
     is not applied, and puts during a change of leader may be missed.
   - Its state is in `yt_info('E')`. End to end: `topology/93b_etcd_upsert.sh` in
-    yt-cluster-tests.
+    yt-cluster-lite/tests.
   - The forwarded-message gap below is the common case here: a message put
     through any node but the dispatcher's is acknowledged and applied, but stays
     in the dispatcher's memory.
@@ -515,7 +515,7 @@ there to how it uses etcd is a change here.
   rotation), and tried again every 10 s when it does not start. A listener beyond a
   loopback address needs a login (it has no TLS), and a `bridge_consumer` given is
   each node's own row. Its state is in `yt_info('E')` `bridge`; end to end:
-  `topology/36b_skv_bridge.sh` in yt-cluster-tests.
+  `topology/36b_skv_bridge.sh` in yt-cluster-lite/tests.
 - **rppd** (in ytserv-all) consumes queues for Python functions through the same
   in-process watch API.
 - **The schema map** (ytserv's `state/labac_sync.rs`, nothing in this crate; owner 2026-11-21). With
@@ -638,7 +638,7 @@ Read from the source; each is a place where the obvious assumption is wrong.
 - **Tests:** `cargo test` runs the unit tests in `src/` and the integration tests
   in `tests/`, which start a node in-process (`tests/testing.rs`) and talk to it
   with `etcd-client`. End to end, over the network: `topology/93_etcd.sh` and the
-  pipeline tests in [yt-cluster-tests](https://github.com/DBinvent/yt-cluster-tests),
+  pipeline tests in [yt-cluster-lite/tests](https://github.com/DBinvent/yt-cluster-lite/tree/main/tests),
   with this repository's `yxetcd` example as the client
   (`cargo build --release --example yxetcd`).
 - **Versions:** ytserv and rppd build against this checkout through

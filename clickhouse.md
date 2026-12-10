@@ -135,6 +135,6 @@ take over.
 - Unit tests in `src/clickhouse.rs`: the queue name forms, the target table and
   database, the URL forms and the Basic auth header.
 - End to end: `pipeline/etcd_ch_queue_test.py` in
-  [yt-cluster-tests](https://github.com/DBinvent/yt-cluster-tests) puts 200
+  [yt-cluster-lite/tests](https://github.com/DBinvent/yt-cluster-lite/tree/main/tests) puts 200
   messages through a YT Cluster node with a ClickHouse beside it and counts them in
   the table, and topology `94` covers ClickHouse in the seven-node cluster.
