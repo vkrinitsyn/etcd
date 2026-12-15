@@ -44,7 +44,8 @@ jobs:
       - uses: taiki-e/install-action@v2
         with:
           tool: cargo-llvm-cov
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
+      # a runner whose packages.microsoft.com source answers 403 fails apt-get update: that source dropped, then again
+      - run: sudo apt-get update || { sudo rm -f /etc/apt/sources.list.d/microsoft*; sudo apt-get update; } && sudo apt-get install -y --no-install-recommends protobuf-compiler libprotobuf-dev
       - name: etcdctl, from etcd's release
         run: |
           curl -fsSL "https://github.com/etcd-io/etcd/releases/download/$ETCD_VERSION/etcd-$ETCD_VERSION-linux-amd64.tar.gz" \

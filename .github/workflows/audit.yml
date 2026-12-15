@@ -43,6 +43,7 @@ jobs:
         with:
           tool: cargo-geiger
       # build.rs compiles the etcd protos (tonic-prost-build)
-      - run: sudo apt-get update && sudo apt-get install -y --no-install-recommends protobuf-compiler
+      # a runner whose packages.microsoft.com source answers 403 fails apt-get update: that source dropped, then again
+      - run: sudo apt-get update || { sudo rm -f /etc/apt/sources.list.d/microsoft*; sudo apt-get update; } && sudo apt-get install -y --no-install-recommends protobuf-compiler
       # a report, not a gate: the counts go to the log and the summary page
       - run: cargo geiger --output-format GitHubMarkdown | tee -a "$GITHUB_STEP_SUMMARY"
