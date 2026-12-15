@@ -1,1 +1,1 @@
-0.25.4 - dependencies raised: signon 1.2.1, signon 1.3.0
+0.25.5 - dependencies raised: signon 1.3.1
