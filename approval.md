@@ -89,3 +89,12 @@ It is deleted when the message goes into the queue, and when it is withdrawn.
   too. The queues of the server's own (`etcds-seq`) are gated by nobody.
 - A message key waits once: a second put of the same key is refused until the first went on or
   was withdrawn. There is no limit on how many messages wait.
+
+## To do
+
+- **Approval rules from business logic.** Today a gated queue has one fixed count (`need`). Next:
+  a business-logic hook decides a message's approval steps - it filters which extra steps a
+  message needs, or keeps every step predefined and approves some of them automatically when
+  their conditions hold (an amount under a limit, a known sender). Preferred: every step
+  predefined, a step approved automatically by an rppd function (the business logic) that
+  checks its conditions.

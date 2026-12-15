@@ -1,1 +1,1 @@
-0.25.6 - dependencies raised: signon 1.3.1, schema_guard_tokio 2.6.3, signon 1.3.2
+0.25.7 - no code change: approval.md lists the next step, approval rules from business logic (an rppd function)
