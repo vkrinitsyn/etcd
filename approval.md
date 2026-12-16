@@ -36,6 +36,75 @@ as any other message. The producer and the consumers of the queue do nothing new
   the queue is the resource of that kind whose id is the queue's name, and an ACL entry gives a
   group its level there; an entry on resource `*` gives it on every queue.
 
+## Steps
+
+Every step predefined, voted in order; some steps approved automatically by an rppd function -
+the business logic.
+
+```json
+{"steps": [
+  {"name": "manager", "need": 1},
+  {"name": "finance", "need": 2, "resource": "pay-finance", "auto": "pay-check"}
+]}
+```
+
+- A message waits at the first step. The approval that completes a step's count opens the next
+  one, with a count of its own; the last step's releases the message into the queue.
+- `name`: a plain name, once in the definition. A vote may name the step it is meant for -
+  `approve @finance` - and is refused (`ETCD-E228`) when the message is at another step.
+- `need`: how many different accounts approve at this step, 1 or more.
+- `resource`: the labac resource the step's voters are judged on, of the definition's `alias`
+  kind - the queue's name unless said. So the manager's group and the finance group each have
+  their level on their own resource.
+- `auto`: a queue an rppd function consumes. When the step opens - and again when a veto at it
+  is lifted - the leader puts the waiting message there, on `/q/{auto}/p/<hex of queue/key/step>`:
+
+  ```json
+  {"queue": "pay", "key": "k1", "step": "finance", "by": "pat@example.com", "value": "pay 100",
+   "id": "6f1c..", "vote_key": "/approval/pay/k1", "approve": "approve @finance #6f1c.."}
+  ```
+
+  The function checks its conditions (an amount under a limit, a known sender). When they hold it
+  puts `approve` (the `approve` field's value) on `vote_key` as its own account, which needs
+  approve (4) on the step's resource; when they do not, it does nothing and the step is the
+  people's to vote. People with the level may approve an auto step as well.
+- A vote may name its message too, `#<id>` (the `id` a waiting message gets when it is put): a
+  late answer for a message already gone does not count on a later one put on the same key
+  (`ETCD-E230`). The function's `approve` field names both.
+- An auto queue's messages are the server's: a client's put of one is refused, `root`'s too, so
+  no call reaches the function that no step made. An auto queue is not gated, and serves the
+  steps of one queue.
+- A definition changes only while no message of the queue waits (`ETCD-E225`), as it is deleted.
+- One account may approve at more than one step of a message, when its level is on each step's
+  resource: labac alone decides who votes at a step. Where steps need different people, each
+  step's resource is a department's - its id an attribute in labac - and a person has a level in
+  their own department only. A service account (an auto step's function) may hold every
+  department's id: it acts as its code says.
+- `{"need": 2}` is one step, as before; a definition has `need` or `steps`, not both. 32 steps
+  at most. The auto queue is neither the queue itself nor one of the server's own.
+- A veto blocks the message at the step it is at and drops that step's approvals; the steps
+  passed stay passed. An override lifts it, and that step is voted again.
+
+The state shows the step and the ones passed:
+
+```json
+{"queue": "pay", "need": 2, "step": "finance", "approved": [],
+ "steps": [{"name": "manager", "need": 1, "auto": null}, {"name": "finance", "need": 2, "auto": "pay-check"}],
+ "passed": [{"step": "manager", "approved": ["ann@example.com"]}], ...}
+```
+
+An rppd function on the auto queue (its `schema_table` the queue, `/q/pay-check`), in CPython.
+A vote is an account's, and the `ETCD` rppd binds is not signed in: the function signs in as its
+own account, its password from the cluster's secret store:
+
+```python
+import json, etcd3
+m = json.loads(VALUE.decode() if isinstance(VALUE, bytes) else VALUE)
+if float(m["value"].split()[-1]) <= 500:          # the business logic: its conditions
+    c = etcd3.client("localhost", 2379, user="pay-check@example.com", password=SECRET.get("pay_check_password"))
+    c.put(m["vote_key"], m["approve"])
+```
+
 ## Who may what
 
 By signon's approval scale: a level gives its action and every one below it.
@@ -89,12 +158,8 @@ It is deleted when the message goes into the queue, and when it is withdrawn.
   too. The queues of the server's own (`etcds-seq`) are gated by nobody.
 - A message key waits once: a second put of the same key is refused until the first went on or
   was withdrawn. There is no limit on how many messages wait.
-
-## To do
-
-- **Approval rules from business logic.** Today a gated queue has one fixed count (`need`). Next:
-  a business-logic hook decides a message's approval steps - it filters which extra steps a
-  message needs, or keeps every step predefined and approves some of them automatically when
-  their conditions hold (an amount under a limit, a known sender). Preferred: every step
-  predefined, a step approved automatically by an rppd function (the business logic) that
-  checks its conditions.
+- **An auto step's message is put after the vote's record.** A leader lost between the two leaves
+  the step to the people who vote on it; a veto lifted asks the function again.
+- **A node before 0.26.0** reads a definition with steps as one step whose count is every step's
+  count added up: the queue stays gated there, by the larger count, never open. Steps themselves
+  need every node on 0.26.0.

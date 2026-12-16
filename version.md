@@ -1,1 +1,1 @@
-0.25.7 - no code change: approval.md lists the next step, approval rules from business logic (an rppd function)
+0.26.0 - approval steps: every step predefined, voted in order; a step approved automatically by an rppd function

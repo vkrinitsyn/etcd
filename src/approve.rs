@@ -21,6 +21,14 @@
 //!   - A veto blocks every approval and drops the voting: the approvals collected are gone.
 //!   - An override lifts a veto, and the voting starts again.
 //!   - A recommendation and a comment are kept on the state and count for nothing.
+//! - **Steps** (`{"steps": [{"name": "manager", "need": 1}, {"name": "finance", "need": 2,
+//!   "auto": "pay-check"}]}`): every step predefined, voted in order - the next one opens when its
+//!   count is complete, the message goes on after the last. A step's `resource` is the labac
+//!   resource its voters are judged on (the queue's name unless said). A step's `auto` is a queue
+//!   an rppd function consumes: when the step opens, the message is put there, and the function -
+//!   the business logic - approves it as its own account (`approve @<step>`) when its conditions
+//!   hold; otherwise it leaves the step to the people who vote on it.
+//!   `{"need": 2}` is one step.
 //! - **A message is withdrawn** by a delete of its state key: by its producer, or `root`.
 //! - **One node decides**, the leader, as for leases and locks: a put on another node is sent
 //!   on to it. A definition and a waiting message with its votes are system records (`sys.rs`),
@@ -40,19 +48,58 @@ pub const ALIAS: &str = "queue";
 pub(crate) const DEF_REC: &str = "apv/def/";
 /// a waiting message's system record: this, the queue's name, `/`, the message key in hex
 pub(crate) const MSG_REC: &str = "apv/msg/";
+/// [approve-steps] a definition's steps, apart from its record: this, then the queue's name. The
+/// definition's own record keeps `need` (every step's count added up) and `alias` only, as a node
+/// before steps reads it - such a node gates the queue by that count, never opens it
+pub(crate) const STEPS_REC: &str = "apv/steps/";
+/// [approve-steps] an auto step's queue: this, then its name - the queue whose step it serves. Its
+/// messages are the server's to put
+pub(crate) const AUTO_REC: &str = "apv/auto/";
 /// the most comments a message keeps, and the longest text of one
 pub(crate) const MAX_COMMENTS: usize = 100;
 pub(crate) const MAX_COMMENT: usize = 1000;
+
+/// the most steps a definition has
+pub const MAX_STEPS: usize = 32;
+/// the name of the one step of a definition given by `need` alone
+pub const ONE_STEP: &str = "approve";
 
 /// A queue's approval definition
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Definition {
-    /// how many different accounts approve a message before it goes into the queue: 1 or more
+    /// how many different accounts approve a message before it goes into the queue: 1 or more -
+    /// the definition of one step; 0 with `steps`
+    #[serde(default, skip_serializing_if = "is_zero")]
     pub need: u32,
     /// the labac resource kind the queue is a resource of
     #[serde(default = "alias_default")]
     pub alias: String,
+    /// [approve-steps] the steps, voted in order; empty: the one step `need` says
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub steps: Vec<Step>,
+}
+
+/// [approve-steps] One step of a definition: every step is predefined
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Step {
+    /// its name: a vote may name it (`approve @<name>`), the state shows it
+    pub name: String,
+    /// how many different accounts approve at this step: 1 or more
+    pub need: u32,
+    /// the labac resource its voters are judged on, of the definition's kind: the queue's name
+    /// unless said
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource: Option<String>,
+    /// a queue an rppd function consumes: the message is put there when the step opens, and the
+    /// function approves it as its own account when its conditions hold
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auto: Option<String>,
+}
+
+fn is_zero(n: &u32) -> bool {
+    *n == 0
 }
 
 fn alias_default() -> String {
@@ -63,13 +110,56 @@ impl Definition {
     /// a definition as its key's value says it; what is wrong with it otherwise
     pub fn parse(text: &[u8]) -> Result<Definition, String> {
         let d: Definition = serde_json::from_slice(text).map_err(|e| e.to_string())?;
-        if d.need < 1 {
-            return Err("need is 1 or more".to_string());
-        }
         if !name_ok(&d.alias) {
             return Err("alias is a plain name: letters, digits, _ and -".to_string());
         }
+        if d.steps.is_empty() {
+            if d.need < 1 {
+                return Err("need is 1 or more".to_string());
+            }
+            return Ok(d);
+        }
+        if d.need != 0 {
+            return Err("need or steps, not both: each step has its own need".to_string());
+        }
+        if d.steps.len() > MAX_STEPS {
+            return Err(format!("{MAX_STEPS} steps at most"));
+        }
+        let mut names = BTreeSet::new();
+        for s in &d.steps {
+            if !name_ok(&s.name) {
+                return Err(format!("a step's name is a plain name, not {:?}", s.name));
+            }
+            if !names.insert(s.name.as_str()) {
+                return Err(format!("the step {} is named twice", s.name));
+            }
+            if s.need < 1 {
+                return Err(format!("the step {}: need is 1 or more", s.name));
+            }
+            if let Some(r) = &s.resource && !name_ok(r) {
+                return Err(format!("the step {}: resource is a plain name", s.name));
+            }
+            if let Some(a) = &s.auto && !name_ok(a) {
+                return Err(format!("the step {}: auto is a queue's name", s.name));
+            }
+        }
         Ok(d)
+    }
+
+    /// [approve-steps] its steps: the ones it lists, or the one `need` says
+    pub fn all_steps(&self) -> Vec<Step> {
+        if self.steps.is_empty() {
+            vec![Step { name: ONE_STEP.to_string(), need: self.need.max(1), resource: None, auto: None }]
+        } else {
+            self.steps.clone()
+        }
+    }
+
+    /// [approve-steps] the step a waiting message is at - the last one for an index past them
+    pub fn step_at(&self, p: &Pending) -> Step {
+        let all = self.all_steps();
+        let i = (p.step as usize).min(all.len() - 1);
+        all[i].clone()
     }
 }
 
@@ -99,6 +189,16 @@ pub struct Pending {
     /// the account whose veto blocks it
     #[serde(default)]
     pub vetoed_by: Option<String>,
+    /// [approve-steps] the step it is at: its index in the definition's steps
+    #[serde(default)]
+    pub step: u32,
+    /// [approve-steps] this message's id, made when it was put: a vote naming it (`#<id>`) counts on
+    /// this message only, never on a later one put on the same key
+    #[serde(default, skip_serializing_if = "String::is_empty")]
+    pub id: String,
+    /// [approve-steps] the steps it passed, in order: each one's name and the accounts that approved
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub passed: Vec<(String, BTreeSet<String>)>,
 }
 
 /// What an account does with a waiting message
@@ -154,6 +254,8 @@ pub enum Outcome {
     Lifted,
     /// a recommendation or a comment, kept on the state
     Noted,
+    /// [approve-steps] the approval that completes a step's count: the next step opens - its name
+    Next(String),
 }
 
 /// Why a vote is not taken
@@ -206,6 +308,78 @@ pub fn vote(p: &mut Pending, need: u32, who: &str, action: &Action) -> Result<Ou
             Ok(Outcome::Noted)
         }
     }
+}
+
+/// [approve-steps] The rules with steps: a vote at the step `p` is at; the approval that completes
+/// a step's count opens the next one, and the last step's releases the message
+pub fn step_vote(p: &mut Pending, d: &Definition, who: &str, action: &Action) -> Result<Outcome, Refused> {
+    let all = d.all_steps();
+    let i = (p.step as usize).min(all.len() - 1);
+    match vote(p, all[i].need, who, action)? {
+        Outcome::Released if i + 1 < all.len() => {
+            let approved = std::mem::take(&mut p.approved);
+            p.passed.push((all[i].name.clone(), approved));
+            p.step = (i + 1) as u32;
+            Ok(Outcome::Next(all[i + 1].name.clone()))
+        }
+        o => Ok(o),
+    }
+}
+
+/// [approve-steps] A vote's value, the step it names (`@<step>`) and the message it names
+/// (`#<id>`), each a last word of it, in either order: a vote meant for one step is not counted at
+/// another, nor one meant for a message on a later message put on the same key (an auto step's
+/// function that answers late). A comment's text is its own: never read for either.
+pub fn named_step(value: &[u8]) -> (Vec<u8>, Option<String>) {
+    let (v, step, _) = named(value);
+    (v, step)
+}
+
+/// [approve-steps] a vote's value, the step and the message id it names
+pub fn named(value: &[u8]) -> (Vec<u8>, Option<String>, Option<String>) {
+    let text = String::from_utf8_lossy(value);
+    let mut text = text.trim().to_string();
+    if text.split_whitespace().next().is_some_and(|w| w.eq_ignore_ascii_case("comment")) {
+        return (value.to_vec(), None, None);
+    }
+    let (mut step, mut id) = (None, None);
+    for _ in 0..2 {
+        let Some((head, last)) = text.rsplit_once(char::is_whitespace) else { break };
+        let (head, last) = (head.trim().to_string(), last.to_string());
+        match last.split_at_checked(1) {
+            Some(("@", n)) if step.is_none() && name_ok(n) => step = Some(n.to_string()),
+            Some(("#", n)) if id.is_none() && name_ok(n) => id = Some(n.to_string()),
+            _ => break,
+        }
+        text = head;
+    }
+    if step.is_none() && id.is_none() {
+        return (value.to_vec(), None, None);
+    }
+    (text.into_bytes(), step, id)
+}
+
+/// [approve-steps] the key an auto step's message is put on, in its queue: one a waiting message
+/// and step - the queue, the key and the step, `/` between them (no name has one), in hex - so a
+/// step opened again (after an override) puts it again on the same key, and no two meet
+pub fn auto_key(auto: &str, queue: &str, key: &str, step: &str) -> Vec<u8> {
+    format!("/q/{auto}/p/{}", crate::sys::hex(format!("{queue}/{key}/{step}").as_bytes())).into_bytes()
+}
+
+/// [approve-steps] the message an auto step's function gets: the waiting message, where to vote and
+/// the vote that approves this step
+pub fn auto_message(queue: &str, key: &str, step: &str, p: &Pending) -> String {
+    let value = crate::sys::unhex(&p.value).unwrap_or_default();
+    serde_json::json!({
+        "queue": queue,
+        "key": key,
+        "step": step,
+        "by": p.by,
+        "value": String::from_utf8_lossy(&value),
+        "id": p.id,
+        "vote_key": String::from_utf8_lossy(&state_key(queue, key)),
+        "approve": if p.id.is_empty() { format!("approve @{step}") } else { format!("approve @{step} #{}", p.id) },
+    }).to_string()
 }
 
 /// What a key of the approvals' namespace names
@@ -272,6 +446,19 @@ pub(crate) fn def_rec(queue: &str) -> String {
     format!("{DEF_REC}{queue}")
 }
 
+pub(crate) fn steps_rec(queue: &str) -> String {
+    format!("{STEPS_REC}{queue}")
+}
+
+pub(crate) fn auto_rec(auto: &str) -> String {
+    format!("{AUTO_REC}{auto}")
+}
+
+/// [approve-steps] the record a node before steps reads: `need` every step's count added up
+pub(crate) fn def_record(d: &Definition) -> Definition {
+    Definition { need: d.all_steps().iter().map(|s| s.need).sum::<u32>().max(1), alias: d.alias.clone(), steps: vec![] }
+}
+
 pub(crate) fn msg_rec(queue: &str, key: &str) -> String {
     format!("{MSG_REC}{queue}/{}", crate::sys::hex(key.as_bytes()))
 }
@@ -280,16 +467,24 @@ pub(crate) fn msg_rec(queue: &str, key: &str) -> String {
 /// and the message itself, for the ones who decide on it
 pub fn state(queue: &str, d: &Definition, p: &Pending) -> String {
     let value = crate::sys::unhex(&p.value).unwrap_or_default();
-    serde_json::json!({
+    let at = d.step_at(p);
+    let mut shown = serde_json::json!({
         "queue": queue,
-        "need": d.need,
+        "need": at.need,
         "by": p.by,
         "approved": p.approved,
         "recommended": p.recommended,
         "comments": p.comments.iter().map(|(by, text)| serde_json::json!({ "by": by, "text": text })).collect::<Vec<_>>(),
         "vetoed_by": p.vetoed_by,
         "value": String::from_utf8_lossy(&value),
-    }).to_string()
+    });
+    // [approve-steps] with steps: the step it is at, every step, and the ones it passed
+    if !d.steps.is_empty() {
+        shown["step"] = serde_json::json!(at.name);
+        shown["steps"] = serde_json::json!(d.steps.iter().map(|s| serde_json::json!({ "name": s.name, "need": s.need, "auto": s.auto })).collect::<Vec<_>>());
+        shown["passed"] = serde_json::json!(p.passed.iter().map(|(s, by)| serde_json::json!({ "step": s, "approved": by })).collect::<Vec<_>>());
+    }
+    shown.to_string()
 }
 
 // ---- the node's side ---------------------------------------------------------------------
@@ -309,7 +504,19 @@ static ONE: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 impl EtcdNode {
     /// a queue's definition, as this node holds it: `None` the queue is not gated
     pub(crate) async fn approval_of(&self, queue: &str) -> Option<Definition> {
-        self.sys.get(&def_rec(queue)).await.and_then(|t| serde_json::from_str(&t).ok())
+        let mut d: Definition = self.sys.get(&def_rec(queue)).await.and_then(|t| serde_json::from_str(&t).ok())?;
+        // [approve-steps] its steps, kept apart: a definition of one step has none
+        if let Some(steps) = self.sys.get(&steps_rec(queue)).await.and_then(|t| serde_json::from_str::<Vec<Step>>(&t).ok())
+            && !steps.is_empty() {
+            d.need = 0;
+            d.steps = steps;
+        }
+        Some(d)
+    }
+
+    /// [approve-steps] the queue whose auto step a queue serves: `None` it serves none
+    pub(crate) async fn auto_of(&self, queue: &str) -> Option<String> {
+        self.sys.get(&auto_rec(queue)).await
     }
 
     /// the caller's account: authentication is on - a vote is an account's - and its token good
@@ -358,6 +565,11 @@ impl EtcdNode {
             Some((q, _)) => self.approval_of(q).await,
             None => None,
         };
+        // [approve-steps] an auto step's queue: its messages are the server's - a client's would be a
+        // function's call nobody's step made
+        if let Some((q, _)) = self::produced(&r.key) && self.auto_of(&q).await.is_some() {
+            return Err(Status::permission_denied(tr!("approve.not_here", key = String::from_utf8_lossy(&r.key))));
+        }
         if named.is_none() && gated.is_none() {
             if target_only {
                 // a key of the namespace that names neither: nothing is kept there by hand
@@ -389,8 +601,42 @@ impl EtcdNode {
                     return Err(Status::invalid_argument(tr!("approve.bad_def", err = format!("{queue} is a queue of the server's own"))));
                 }
                 let d = Definition::parse(&r.value).map_err(|e| Status::invalid_argument(tr!("approve.bad_def", err = e)))?;
+                let bad = |e: String| Status::invalid_argument(tr!("approve.bad_def", err = e));
+                // [approve-steps] an auto step's queue is the server's to put: another queue, gated by
+                // nobody, no queue of the server's own, and serving one queue's steps only
+                for a in d.steps.iter().filter_map(|s| s.auto.as_deref()) {
+                    if a == queue || crate::sys::reserved_queue(format!("/q/{a}/p/x").as_bytes()) || self.approval_of(a).await.is_some() {
+                        return Err(bad(format!("auto {a}: the queue of the step's function is neither this queue, nor a gated one, nor one of the server's own")));
+                    }
+                    if let Some(other) = self.auto_of(a).await && other != queue {
+                        return Err(bad(format!("auto {a}: it serves the steps of queue {other}")));
+                    }
+                }
+                // nor is a queue gated that serves another's auto step
+                if let Some(other) = self.auto_of(&queue).await {
+                    return Err(bad(format!("{queue} serves an auto step of queue {other}: its messages are the server's")));
+                }
+                // a definition changes only while no message waits: a waiting one is at a step of it
+                let old = self.approval_of(&queue).await;
+                if old.as_ref().is_some_and(|o| *o != d) {
+                    let n = self.waiting(&queue).await;
+                    if n > 0 {
+                        return Err(Status::failed_precondition(tr!("approve.still_waiting", n = n, queue = queue)));
+                    }
+                }
+                // its steps first, then the record a node before steps reads, then the auto queues'
+                // marks: a node reading between sees the queue gated, never open
+                self.sys_write(&steps_rec(&queue), (!d.steps.is_empty()).then(|| serde_json::to_string(&d.steps).unwrap_or_default())).await?;
+                self.sys_write(&def_rec(&queue), Some(serde_json::to_string(&def_record(&d)).unwrap_or_default())).await?;
+                for s in old.iter().flat_map(|o| o.steps.iter()).filter_map(|s| s.auto.as_deref()) {
+                    if !d.steps.iter().any(|n| n.auto.as_deref() == Some(s)) {
+                        self.sys_write(&auto_rec(s), None).await?;
+                    }
+                }
+                for a in d.steps.iter().filter_map(|s| s.auto.as_deref()) {
+                    self.sys_write(&auto_rec(a), Some(queue.clone())).await?;
+                }
                 let text = serde_json::to_string(&d).unwrap_or_default();
-                self.sys_write(&def_rec(&queue), Some(text.clone())).await?;
                 self.put_kv(PutRequest { key: r.key.clone(), value: text.into_bytes(), ..Default::default() }, &None).await?;
             }
             // a vote on a waiting message
@@ -399,12 +645,24 @@ impl EtcdNode {
                 let d = self.approval_of(&queue).await.ok_or_else(none)?;
                 let rec = msg_rec(&queue, &key);
                 let mut p: Pending = self.sys.get(&rec).await.and_then(|t| serde_json::from_str(&t).ok()).ok_or_else(none)?;
-                let action = Action::parse(&r.value)
+                // [approve-steps] a vote that names a step counts only there
+                let (value, named, id) = self::named(&r.value);
+                let action = Action::parse(&value)
                     .ok_or_else(|| Status::invalid_argument(tr!("approve.bad_action", value = String::from_utf8_lossy(&r.value).chars().take(40).collect::<String>())))?;
-                if !acl.allowed(&who.subject, &d.alias, &queue, action.name()) {
+                let at = d.step_at(&p);
+                if let Some(step) = named && step != at.name {
+                    return Err(Status::failed_precondition(tr!("approve.other_step", step = step, now = at.name)));
+                }
+                // and one that names its message counts on that message only
+                if let Some(id) = id && id != p.id {
+                    return Err(Status::failed_precondition(tr!("approve.other_message", key = key, queue = queue)));
+                }
+                // its voters are judged on the step's resource: the queue's unless the step names another
+                let resource = at.resource.clone().unwrap_or_else(|| queue.clone());
+                if !acl.allowed(&who.subject, &d.alias, &resource, action.name()) {
                     return Err(Status::permission_denied(tr!("approve.denied", user = who.name, action = action.name(), queue = queue)));
                 }
-                match vote(&mut p, d.need, &who.name, &action) {
+                match step_vote(&mut p, &d, &who.name, &action) {
                     Err(Refused::Vetoed(by)) => return Err(Status::failed_precondition(tr!("approve.vetoed", user = by))),
                     Err(Refused::NotVetoed) => return Err(Status::failed_precondition(tr!("approve.not_vetoed"))),
                     Ok(Outcome::Released) => {
@@ -417,9 +675,14 @@ impl EtcdNode {
                         self.sys_write(&rec, None).await?;
                         let _ = self.kv_delete(state_key(&queue, &key)).await;
                     }
-                    Ok(_) => {
+                    Ok(o) => {
                         self.sys_write(&rec, Some(serde_json::to_string(&p).unwrap_or_default())).await?;
                         self.approve_show(&queue, &key, &d, &p).await?;
+                        // [approve-steps] a step opened - the next one, or the same again once a veto
+                        // was lifted: an auto step's function is asked
+                        if matches!(o, Outcome::Next(_) | Outcome::Lifted) {
+                            self.approve_auto(&queue, &key, &d, &p).await;
+                        }
                     }
                 }
             }
@@ -430,9 +693,11 @@ impl EtcdNode {
                 if self.sys.get(&rec).await.is_some() {
                     return Err(Status::already_exists(tr!("approve.waits", key = key, queue = queue)));
                 }
-                let p = Pending { key: crate::sys::hex(&r.key), value: crate::sys::hex(&r.value), by: who.name.clone(), ..Default::default() };
+                let p = Pending { key: crate::sys::hex(&r.key), value: crate::sys::hex(&r.value), by: who.name.clone(),
+                    id: uuid::Uuid::new_v4().simple().to_string(), ..Default::default() };
                 self.sys_write(&rec, Some(serde_json::to_string(&p).unwrap_or_default())).await?;
                 self.approve_show(&queue, &key, &d, &p).await?;
+                self.approve_auto(&queue, &key, &d, &p).await;
             }
             (None, None) => return Ok(None),
         }
@@ -464,14 +729,18 @@ impl EtcdNode {
                 if !who.root {
                     return Err(Status::permission_denied(tr!("auth.not_root", user = who.name)));
                 }
-                let waits = format!("{MSG_REC}{queue}/");
-                let n = self.sys.live().await.iter().filter(|(k, _)| k.starts_with(&waits)).count();
+                let n = self.waiting(&queue).await;
                 if n > 0 {
                     return Err(Status::failed_precondition(tr!("approve.still_waiting", n = n, queue = queue)));
                 }
-                let had = self.sys.get(&def_rec(&queue)).await.is_some();
+                let old = self.approval_of(&queue).await;
+                // the record a node before steps reads first: the queue is open once it is gone
                 self.sys_write(&def_rec(&queue), None).await?;
-                had
+                self.sys_write(&steps_rec(&queue), None).await?;
+                for a in old.iter().flat_map(|o| o.steps.iter()).filter_map(|s| s.auto.as_deref()) {
+                    self.sys_write(&auto_rec(a), None).await?;
+                }
+                old.is_some()
             }
             Target::Message(queue, key) => {
                 let rec = msg_rec(&queue, &key);
@@ -491,6 +760,30 @@ impl EtcdNode {
 }
 
 impl EtcdNode {
+    /// [approve-steps] The step a waiting message is at is an auto step: its message goes to the
+    /// step's queue, for the rppd function there. After the record is written: a leader lost between
+    /// the two leaves the step to the people who vote on it (or to an override and a veto lifted,
+    /// which ask the function again). A put that fails is logged; the vote stays counted.
+    async fn approve_auto(&self, queue: &str, key: &str, d: &Definition, p: &Pending) {
+        let at = d.step_at(p);
+        let Some(auto) = at.auto.as_deref() else { return };
+        // a queue gated since (the definition refuses it; a mark lost) would hand the call on unapproved
+        if self.approval_of(auto).await.is_some() {
+            slog::warn!(self.log, "{}{}", crate::LP, tr!("approve.auto_failed", queue = queue, key = key, step = at.name, auto = auto, err = "gated"));
+            return;
+        }
+        let message = PutRequest { key: auto_key(auto, queue, key, &at.name), value: auto_message(queue, key, &at.name, p).into_bytes(), ..Default::default() };
+        if let Err(e) = self.put_impl(Request::new(message)).await {
+            slog::warn!(self.log, "{}{}", crate::LP, tr!("approve.auto_failed", queue = queue, key = key, step = at.name, auto = auto, err = e.message()));
+        }
+    }
+
+    /// how many messages of a queue wait
+    async fn waiting(&self, queue: &str) -> usize {
+        let waits = format!("{MSG_REC}{queue}/");
+        self.sys.live().await.iter().filter(|(k, _)| k.starts_with(&waits)).count()
+    }
+
     /// whether this node holds anything of the approvals': a definition, a waiting message
     async fn approvals_held(&self) -> bool {
         self.sys.live().await.iter().any(|(k, _)| k.starts_with(DEF_REC) || k.starts_with(MSG_REC))
@@ -505,7 +798,7 @@ impl EtcdNode {
         }
         for (k, end) in writes {
             let gated = match queue_of(k) {
-                Some(q) => self.approval_of(&q).await.is_some(),
+                Some(q) => self.approval_of(&q).await.is_some() || self.auto_of(&q).await.is_some(),
                 None => false,
             };
             if gated || (reaches(k, end) && (end.is_empty() || self.approvals_held().await)) {

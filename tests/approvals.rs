@@ -346,3 +346,69 @@ async fn a_follower_s_votes_are_the_leader_s() {
     bob.put(p.state("k1"), "approve", None).await.unwrap();
     assert_eq!(received(&mut root_l, &mut consumer, 8000).await.as_deref(), Some("pay 100"));
 }
+
+/// [approve-steps] Every step predefined, voted in order: the manager's step, then the finance
+/// step - its voters judged on a resource of their own, and an auto step: its message goes to the
+/// queue of an rppd function, which approves as its own account with the step named; a vote for
+/// another step than the message is at is not counted
+#[tokio::test]
+async fn steps_in_order_and_an_auto_step() {
+    let Some(pool) = pool().await else { return };
+    let (_n, url) = served(cfg("", free_port(), "")).await;
+    let p = people(&pool).await;
+    let mut root = signed_in(&url, &p.root).await;
+    p.grant_producer(&mut root).await;
+    // the finance step's resource, and the function's account with approve (4) on it
+    let fin = format!("{}-fin", p.queue);
+    let check = format!("{}-check", p.queue);
+    signon::labac::put_resource(&pool, &signon::labac::Resource { kind: "queue".into(), id: fin.clone(), ..Default::default() }).await.unwrap();
+    let role = format!("fn-{}", p.queue);
+    signon::labac::add_entry(&pool, &signon::labac::Entry { kind: "queue".into(), resource: fin.clone(), group: role.clone(), level: 4,
+        ..Default::default() }).await.unwrap();
+    let func = account(&pool, "fn", &[&role]).await;
+    let def = format!(r#"{{"steps": [{{"name": "manager", "need": 1}}, {{"name": "finance", "need": 1, "resource": "{fin}", "auto": "{check}"}}]}}"#);
+    // an auto step's queue is not the queue itself
+    let selfish = format!(r#"{{"steps": [{{"name": "a", "need": 1, "auto": "{}"}}]}}"#, p.queue);
+    assert_eq!(code(root.put(format!("/approval/{}", p.queue), selfish, None).await.unwrap_err()), tonic::Code::InvalidArgument);
+    root.put(format!("/approval/{}", p.queue), def, None).await.unwrap();
+
+    let mut consumer = root.watch(format!("/q/{}/c/{}", p.queue, uuid::Uuid::new_v4()), None).await.unwrap();
+    let mut function = root.watch(format!("/q/{check}/c/{}", uuid::Uuid::new_v4()), None).await.unwrap();
+    let mut producer = signed_in(&url, &p.producer).await;
+    producer.put(p.put_key("k1"), "pay 100", None).await.unwrap();
+    let s = shown(&mut root, &p.state("k1")).await.unwrap();
+    assert_eq!((s["step"].as_str(), s["need"].as_u64()), (Some("manager"), Some(1)), "{s}");
+    assert_eq!(received(&mut root, &mut function, 300).await, None, "the first step is not an auto one");
+
+    // the function's vote before its step opened is not counted; the manager's step by ann (approve on the queue)
+    let mut f = signed_in(&url, &func).await;
+    assert_eq!(code(f.put(p.state("k1"), "approve @finance", None).await.unwrap_err()), tonic::Code::FailedPrecondition);
+    let mut ann = signed_in(&url, &p.ann).await;
+    ann.put(p.state("k1"), "approve @manager", None).await.unwrap();
+    let s = shown(&mut root, &p.state("k1")).await.unwrap();
+    assert_eq!((s["step"].as_str(), s["passed"][0]["step"].as_str()), (Some("finance"), Some("manager")), "{s}");
+    assert_eq!(received(&mut root, &mut consumer, 300).await, None, "one step of two");
+
+    // the finance step opened: its function is asked
+    let asked: serde_json::Value = serde_json::from_str(&received(&mut root, &mut function, 5000).await.expect("the auto step's message")).unwrap();
+    // its vote names the step and the message (#id): a vote for an earlier message on the key is not counted
+    let id = asked["id"].as_str().unwrap_or_default().to_string();
+    assert!(!id.is_empty(), "the message's id: {asked}");
+    assert_eq!((asked["step"].as_str(), asked["value"].as_str(), asked["approve"].as_str()),
+        (Some("finance"), Some("pay 100"), Some(format!("approve @finance #{id}").as_str())));
+    assert_eq!(asked["vote_key"].as_str(), Some(p.state("k1").as_str()));
+    // ann's level is on the queue, not on the finance step's resource
+    assert_eq!(code(ann.put(p.state("k1"), "approve", None).await.unwrap_err()), tonic::Code::PermissionDenied);
+    // the auto queue's messages are the server's: a client's would be a call no step made - root's too
+    assert_eq!(code(root.put(format!("/q/{check}/p/forged"), "{}", None).await.unwrap_err()), tonic::Code::PermissionDenied);
+    // nor is it gated, nor the definition changed while a message waits at one of its steps
+    assert_eq!(code(root.put(format!("/approval/{check}"), r#"{"need": 1}"#, None).await.unwrap_err()), tonic::Code::InvalidArgument);
+    assert_eq!(code(root.put(format!("/approval/{}", p.queue), r#"{"need": 1}"#, None).await.unwrap_err()), tonic::Code::FailedPrecondition);
+    // a vote naming another message - one put on the same key before - is not counted
+    assert_eq!(code(f.put(p.state("k1"), "approve @finance #0123", None).await.unwrap_err()), tonic::Code::FailedPrecondition);
+    // the function decides: its conditions hold, it approves - and the message is the queue's
+    assert!(asked["approve"].as_str().unwrap().contains(&format!("#{}", asked["id"].as_str().unwrap())));
+    f.put(asked["vote_key"].as_str().unwrap(), asked["approve"].as_str().unwrap(), None).await.unwrap();
+    assert_eq!(received(&mut root, &mut consumer, 5000).await.as_deref(), Some("pay 100"), "every step approved: consumed");
+    assert_eq!(shown(&mut root, &p.state("k1")).await, None, "no state left");
+}
