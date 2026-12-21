@@ -8,11 +8,14 @@
 //!   carries a token from `Authenticate` - a signon session - and its account's roles
 //!   permit what it asks: reading or writing a range of keys, or, for the management
 //!   calls, the role `root`.
+//! - **A caller the embedder names** ([identity], `identity.rs`), asked before signon's
+//!   accounts: its grants decide, and it is never `root`.
 
 use tonic::metadata::MetadataMap;
 use tonic::Status;
 
 use crate::cluster::EtcdNode;
+use crate::identity::Identified;
 
 /// `a == b` in a time that does not depend on where they differ
 pub(crate) fn same_secret(a: &[u8], b: &[u8]) -> bool {
@@ -40,6 +43,19 @@ impl EtcdNode {
     /// (`coord::READ`, `coord::WRITE`), or `None`: any signed-in account
     pub(crate) async fn check_call(&self, meta: &MetadataMap, access: Option<(&[u8], &[u8], i16)>) -> Result<(), Status> {
         let token = self.cfg.read().await.peer_token.clone();
+        // [identity] the embedder's caller first: its grants decide, nothing after it - and a
+        // caller it names never passes for a peer
+        match self.named(meta).await {
+            Identified::NotMine => {}
+            Identified::Refused(why) => return Err(Status::unauthenticated(why)),
+            Identified::Caller(who) if meta.get(crate::etcdpb::XPEER).is_some() =>
+                return Err(Status::unauthenticated(tr!("identity.peer", name = who.name))),
+            Identified::Caller(who) => return match access {
+                None => Ok(()),
+                Some((key, end, want)) if crate::identity::permits(&who.grants, key, end, want) => Ok(()),
+                Some(_) => Err(Status::permission_denied(tr!("identity.denied", name = who.name))),
+            },
+        }
         if let Some(proof) = peer_proof(meta, &token) {
             return proof;
         }
@@ -54,12 +70,38 @@ impl EtcdNode {
     /// [auth] The checks of a management call: with authentication on, the role `root`
     pub(crate) async fn check_root(&self, meta: &MetadataMap) -> Result<(), Status> {
         let token = self.cfg.read().await.peer_token.clone();
+        // [identity] a caller the embedder names is never root, nor a peer
+        match self.named(meta).await {
+            Identified::NotMine => {}
+            Identified::Refused(why) => return Err(Status::unauthenticated(why)),
+            Identified::Caller(who) if meta.get(crate::etcdpb::XPEER).is_some() =>
+                return Err(Status::unauthenticated(tr!("identity.peer", name = who.name))),
+            Identified::Caller(who) => return Err(Status::permission_denied(tr!("identity.not_root", name = who.name))),
+        }
         if let Some(proof) = peer_proof(meta, &token) {
             return proof;
         }
         #[cfg(feature = "auth")]
         if let Some(a) = &self.auth {
             return a.check(meta, crate::auth::Want::Root).await;
+        }
+        Ok(())
+    }
+
+    /// [identity] What the embedder's hook says of the call: `NotMine` with no hook
+    pub(crate) async fn named(&self, meta: &MetadataMap) -> Identified {
+        let hook = self.identity.read().await.clone();
+        hook.map(|h| h(meta)).unwrap_or(Identified::NotMine)
+    }
+
+    /// [quota] A client's new watch on `key` within its prefix's watcher limit: the watchers
+    /// already on keys of that prefix counted, on this node; two made at the same moment may
+    /// pass it by one
+    pub(crate) async fn admit_watch(&self, key: &[u8]) -> Result<(), Status> {
+        let Some((prefix, limit)) = self.vault.read().await.watcher_limit(key) else { return Ok(()) };
+        let n: usize = self.observers.read().await.iter().filter(|(k, _)| k.starts_with(&prefix)).map(|(_, w)| w.len()).sum();
+        if n as u64 >= limit {
+            return Err(Status::resource_exhausted(tr!("quota.watchers", prefix = String::from_utf8_lossy(&prefix), limit = limit)));
         }
         Ok(())
     }

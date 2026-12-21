@@ -119,6 +119,7 @@ impl EtcdNode {
             sys: crate::sys::Sys::new(),
             #[cfg(feature = "auth")]
             auth,
+            identity: Arc::new(RwLock::new(None)),
             node_id,
             cluster_id,
             term,
@@ -390,6 +391,20 @@ impl EtcdNode {
         self.add_services(srv, true)
     }
 
+    /// [identity] `add_all_services`, each service behind the embedder's hook on the HTTP request
+    /// (`identity::RequestHook`): what it knows of the connection, put into a header
+    pub fn add_all_services_hooked(&self, srv: Router, hook: crate::identity::RequestHook) -> Router {
+        use crate::identity::Hooked;
+        srv.add_service(Hooked::new(AuthServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(KvServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(WatchServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(LockServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(ElectionServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(MaintenanceServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(ClusterServer::new(self.clone()), hook.clone()))
+            .add_service(Hooked::new(LeaseServer::new(self.clone()), hook))
+    }
+
     fn add_services(&self, srv: Router, all: bool) -> Router {
         let srv = if all {
             srv.add_service(AuthServer::new(self.clone()))
@@ -573,7 +588,9 @@ impl EtcdNode {
         let req = crate::etcdpb::etcdserverpb::PutRequest {
             key, value, lease: 0, prev_kv: false, ignore_value: false, ignore_lease: false,
         };
-        self.put_impl(tonic::Request::new(req)).await.map(|_| ())
+        let mut req = tonic::Request::new(req);
+        req.extensions_mut().insert(crate::kv::InProcess);
+        self.put_impl(req).await.map(|_| ())
     }
 
     /// Read one key, or `None` when it is absent.
@@ -677,7 +694,7 @@ pub struct EtcdNode {
     pub(crate) cluster_id: NodeId,
     pub(crate) term: Arc<AtomicU64>,
     pub(crate) cfg: Arc<RwLock<EtcdConfig>>,
-    pub(crate) vault: Arc<RwLock<HashMap<KvKey, crate::kv::Kv>>>,
+    pub(crate) vault: Arc<RwLock<crate::vault::Vault>>,
     pub(crate) queues: Arc<RwLock<HashMap<String, Queue>>>,
 
     /// [q-dead] The newest tombstone seen from each node for each consumer
@@ -726,6 +743,8 @@ pub struct EtcdNode {
     /// [auth] signon's accounts, with `auth_db_url` (`auth.rs`)
     #[cfg(feature = "auth")]
     pub(crate) auth: Option<Arc<crate::auth::Auth>>,
+    /// [identity] the embedder's hook naming a client call's caller (`identity.rs`)
+    pub(crate) identity: Arc<RwLock<Option<crate::identity::IdentityHook>>>,
     pub event: Sender<EtcdEvents>,
     pub(crate) log: Logger,
     #[cfg(feature = "tracer")] pub(crate) tracer: Arc<RwLock<Option<opentelemetry_sdk::trace::SdkTracer>>>,
@@ -1001,7 +1020,7 @@ mod event_tests {
 	}
 
 	fn free_port() -> u16 {
-		std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+		crate::test_port()
 	}
 
 	async fn ready(port: u16) -> bool {
@@ -1131,10 +1150,7 @@ mod peering_tests {
 	}
 
 	fn free_port() -> u16 {
-		let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-		let p = l.local_addr().unwrap().port();
-		drop(l);
-		p
+		crate::test_port()
 	}
 
 	async fn node(node_uuid: &str, listen: &str, peers: &str) -> EtcdNode {

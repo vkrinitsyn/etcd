@@ -218,6 +218,22 @@ impl Watch for EtcdNode {
                                 })).await;
                                 continue;
                             }
+                        // [quota] a client's watch within its prefix's watcher limit
+                        if let Some(RequestUnion::CreateRequest(c)) = &r.request_union
+                            && crate::srv::peer(&meta).is_none()
+                            && let Err(e) = etcd.admit_watch(&c.key).await {
+                                let _ = sender.send(Ok(WatchResponse {
+                                    header: Some(etcd.response_header()),
+                                    watch_id: c.watch_id,
+                                    created: true,
+                                    canceled: true,
+                                    compact_revision: 0,
+                                    cancel_reason: e.message().to_string(),
+                                    fragment: false,
+                                    events: vec![],
+                                })).await;
+                                continue;
+                            }
                         cid = etcd.handle_watch_request(r.request_union, &sender, &cid).await;
                         cids.insert(cid);
                     }

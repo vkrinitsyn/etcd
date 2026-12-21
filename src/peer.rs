@@ -15,7 +15,7 @@ use tokio::{
 use tonic::Status;
 use tonic::metadata::MetadataValue;
 use tonic::transport::{Channel, Endpoint};
-use crate::{etcdpb::etcdserverpb::maintenance_client::MaintenanceClient, etcdpb::etcdserverpb::kv_client::KvClient, KvEvent, cluster::{EtcdPeerNodeType, KvKey, NodeId}, LP};
+use crate::{etcdpb::etcdserverpb::maintenance_client::MaintenanceClient, etcdpb::etcdserverpb::kv_client::KvClient, KvEvent, cluster::{EtcdPeerNodeType, NodeId}, LP};
 use crate::cli::EtcdConfig;
 use crate::etcdpb::etcdserverpb::{cluster_client::ClusterClient, MemberAddRequest, RangeRequest, StatusRequest};
 use crate::kv::Kv;
@@ -767,7 +767,7 @@ impl EtcdCluster {
     pub(crate) async fn announce_and_sync(
         &self,
         my_client_urls: Vec<String>,
-        vault: &Arc<RwLock<HashMap<KvKey, Kv>>>,
+        vault: &Arc<RwLock<crate::vault::Vault>>,
         policy: &crate::prefix::PrefixPolicy,
         log: &Logger,
     ) -> std::result::Result<usize, String> {
@@ -1103,7 +1103,7 @@ mod state_tests {
     }
 
     fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+        crate::test_port()
     }
 
     async fn until<F, Fut>(f: F) -> bool where F: Fn() -> Fut, Fut: std::future::Future<Output = bool> {

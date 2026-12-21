@@ -1,7 +1,5 @@
 // Copyright (c) 2024 Vladimir Krinitsyn (DBinvent.com)
-use std::collections::HashMap;
 use slog::trace;
-use crate::cluster::KvKey;
 use crate::etcdpb::etcdserverpb::{Compare, DeleteRangeRequest, DeleteRangeResponse, PutRequest, PutResponse, RangeRequest, RangeResponse, ResponseOp, TxnRequest, TxnResponse};
 use crate::etcdpb::etcdserverpb::compare::{CompareResult, CompareTarget, TargetUnion};
 use crate::etcdpb::etcdserverpb::{request_op, response_op};
@@ -111,6 +109,11 @@ impl From<KeyValue> for Kv {
 }
 
 
+/// [quota] On a request this process makes itself (`kv_put`, approvals' puts): not a client's,
+/// so no prefix limit refuses it - a client cannot set a request's extensions
+#[derive(Clone, Copy)]
+pub(crate) struct InProcess;
+
 impl EtcdNode {
 
     /// TODO implement all variation
@@ -202,6 +205,8 @@ impl EtcdNode {
     /// TODO implement all variation of Requests ignores
     pub(crate) async fn put_impl(&self, request: Request<PutRequest>) -> Result<Response<PutResponse>, Status> {
         let from_peer = crate::srv::peer(request.metadata());
+        // [quota] a client's: not a peer's, not this process's own
+        let admit = from_peer.is_none() && request.extensions().get::<InProcess>().is_none();
 
         let r = request.into_inner();
         match self.get_or_create_queue(&r).await {
@@ -218,7 +223,7 @@ impl EtcdNode {
                 }
                 q.put(key, r, &from_peer, &self.log).await
             }
-            Err(()) => self.put_kv(r, &from_peer).await,
+            Err(()) => self.put_kv_as(r, &from_peer, admit).await,
         }
 
     }
@@ -234,6 +239,13 @@ impl EtcdNode {
     /// something is a message would be misleading even where it happens to
     /// work.
     pub(crate) async fn put_kv(&self, r: PutRequest, from_peer: &Option<String>)
+        -> Result<Response<PutResponse>, Status>
+    {
+        self.put_kv_as(r, from_peer, false).await
+    }
+
+    /// [quota] `put_kv`, a client's put (`admit`) refused past its prefix's limits
+    pub(crate) async fn put_kv_as(&self, r: PutRequest, from_peer: &Option<String>, admit: bool)
         -> Result<Response<PutResponse>, Status>
     {
         let key = String::from_utf8_lossy(&r.key).to_string();
@@ -274,7 +286,14 @@ impl EtcdNode {
             return Err(Status::not_found(tr!("lease.not_found", id = r.lease)));
         }
         let kv: kv::Kv = r.clone().into();
-        let prev_kv = self.vault.write().await.insert(r.key.clone(), kv.clone());
+        let prev_kv = {
+            let mut vault = self.vault.write().await;
+            // [quota] a client's put within its prefix's limits, the value as it is stored
+            if admit {
+                vault.admits(&[(&kv.key, kv.value.len())]).map_err(|o| Status::resource_exhausted(o.message()))?;
+            }
+            vault.insert(r.key.clone(), kv.clone())
+        };
         // [review 2026-11-21] the lease revoked between the check and the insert: the key
         // goes again, not left on a dead lease
         if from_peer.is_none() && r.lease != 0 && !self.coord.leases.read().await.contains_key(&r.lease) {
@@ -468,12 +487,21 @@ impl EtcdNode {
 
     pub(crate) async fn txn_impl(&self, request: Request<TxnRequest>) -> Result<Response<TxnResponse>, Status> {
         let from_peer = crate::srv::peer(request.metadata());
+        // [quota] a client's: not a peer's, not this process's own
+        let admit = from_peer.is_none() && request.extensions().get::<InProcess>().is_none();
         let r = request.into_inner();
 
         let (succeeded, responses, modified) = {
             let mut vault = self.vault.write().await;
             let succeeded = r.compare.iter().all(|c| Self::evaluate_compare(c, &vault));
             let ops = if succeeded { &r.success } else { &r.failure };
+            // [quota] a client's txn: the puts it may make, together, within their limits
+            if admit {
+                let mut puts = Vec::new();
+                Self::txn_puts(ops, &mut puts);
+                let writes: Vec<(&[u8], usize)> = puts.iter().map(|p| (&p.key[..], p.value.len())).collect();
+                vault.admits(&writes).map_err(|o| Status::resource_exhausted(o.message()))?;
+            }
             let mut responses = Vec::new();
             let mut modified = Vec::new();
             for op in ops {
@@ -521,7 +549,7 @@ impl EtcdNode {
         }))
     }
 
-    fn evaluate_compare(cmp: &Compare, vault: &HashMap<KvKey, kv::Kv>) -> bool {
+    fn evaluate_compare(cmp: &Compare, vault: &crate::vault::Vault) -> bool {
         let kv = vault.get(&cmp.key);
         let result = CompareResult::try_from(cmp.result).unwrap_or(CompareResult::Equal);
         let target = CompareTarget::try_from(cmp.target).unwrap_or(CompareTarget::Version);
@@ -576,7 +604,23 @@ impl EtcdNode {
     }
 
     /// The response, and the keys changed: `true` for a delete.
-    fn execute_op(req: &request_op::Request, vault: &mut HashMap<KvKey, kv::Kv>) -> (ResponseOp, Vec<(kv::Kv, bool)>) {
+    /// [quota] Every put `ops` may make: theirs, and both branches of a nested txn - a nested
+    /// txn's branch is chosen by the state its outer ops leave, so both count, and the txn's
+    /// deletes are not credited (a txn near its limit may be refused one that would have fit)
+    fn txn_puts<'a>(ops: &'a [crate::etcdpb::etcdserverpb::RequestOp], out: &mut Vec<&'a PutRequest>) {
+        for op in ops {
+            match &op.request {
+                Some(request_op::Request::RequestPut(p)) => out.push(p),
+                Some(request_op::Request::RequestTxn(t)) => {
+                    Self::txn_puts(&t.success, out);
+                    Self::txn_puts(&t.failure, out);
+                }
+                _ => {}
+            }
+        }
+    }
+
+    fn execute_op(req: &request_op::Request, vault: &mut crate::vault::Vault) -> (ResponseOp, Vec<(kv::Kv, bool)>) {
         let mut modified = Vec::new();
         let response = match req {
             request_op::Request::RequestRange(r) => {

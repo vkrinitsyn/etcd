@@ -232,6 +232,38 @@ accounts, roles and permissions, through signon's `api` and `permissions` module
 - **Peers.** A call with `x-peer` must carry `peer_token` (`x-etcds-peer-token`) - always,
   with `auth_db_url`, which needs it set: `x-peer` alone is a header any client can send.
   Each node's calls to another carry it.
+- **A caller the embedder names** ([identity], `identity.rs`, no feature needed). An embedder
+  that verifies its callers itself hands a hook, `set_identity`, asked on every client call
+  before the peer proof and signon: `Caller` (a name and its grants - ranges read, write or
+  both, checked as signon's permissions are), `Refused(why)` (`unauthenticated`), or `NotMine`
+  (the checks above decide). A named caller is never `root` (E232) and never a peer: one
+  carrying `x-peer` is refused (E236); a range outside its grants is `permission_denied`
+  (E231); a call on no keys (a lease's grant, the member list, an alarm's list, a compaction -
+  a no-op here) is let, as to a signed-in account. The hook sees the call's metadata only: a header it trusts is one the embedder's
+  own layer set after taking away any the client sent. That layer can be this crate's:
+  `add_all_services_hooked(router, request_hook)` puts every service behind a `RequestHook`
+  (`Fn(&mut http::Request)`, `identity::Hooked`), run on each call's HTTP request before the
+  service - where the connection's `TcpConnectInfo` is, so what the embedder knows of it (the
+  uuid its verified certificate names) goes into a header the identity hook reads.
+
+## Limits per prefix
+
+[quota] (`vault.rs`, no feature needed) The embedder limits the keys under a prefix,
+`set_prefix_limit(prefix, Some(PrefixLimit { keys, bytes, watchers }))`, each `0` for none;
+`None` takes them away, `prefix_limit(prefix)` reads the limits and the use.
+
+- **Counted on every path.** The key store is a `Vault`: every insert and remove - a client's,
+  a peer's, a lease's end, a queue's - counts the key (and its key and value bytes) for the
+  longest limited prefix it starts with. Setting a limit counts the prefix's keys as they are.
+- **Each node's own.** A limit is set on one node and checked by the node that serves the call:
+  an embedder sets it on every node. Each node counts its own copy.
+- **Refused: a client's call only.** A put over gRPC that would take the prefix past its keys
+  (E233) or bytes (E234), `resource_exhausted`; a txn's puts are admitted together, a nested
+  txn's both branches counted, the txn's deletes not credited. A watch past `watchers` is
+  created and cancelled at once (E235): it counts for the limited prefix its start key is in,
+  with the watchers on that node; two made at the same moment may pass it by one. Taken as they
+  come, and counted: a peer's write (the node that served the client checked it) and this
+  process's own - `kv_put`, a lock's key, a queue's registry, approvals.
 
 ## Approvals
 
@@ -274,6 +306,10 @@ does is in [approval.md](approval.md). What a change has to keep in mind:
 | `set_sys_keep(keep, prefixes)` | [sys] a per-node keep (`SysKeep`: load, keep): the records it kept read back first, then each record of `prefixes` this node takes written there before it counts or acknowledges it - after the whole cluster stopped, a takeover reads a majority of the copies. YT Cluster keeps the sequences' (`seq/`) in its config table |
 | `embed_lease_grant(ttl)`, `embed_lease_keep(id)`, `embed_lease_revoke(id)`, `embed_lock(name, lease, try_only)`, `embed_unlock(key)`, `lock_holder_key(name, lease)`, `lock_ttl()` | [embed] leases and locks as this node's own calls, sent on to the leader with the `peer_token`, none of a client's checks. `try_only`: granted at once or `None` - refused while the lock is held or waited for (the header `x-etcds-try` on a Lock call, `aborted`, E214). The same lease locking a name again is the one acquisition: an embedder whose callers share a lease keeps them apart itself |
 | `set_leader(uuid)` | [embed] the leader the embedder names - YT Cluster's Boss - over the configured `leader`, kept across a reconfigure; `""` the configured one again |
+| `set_identity(Some(hook))` | [identity] the embedder's hook naming a client call's caller and its key grants (`etcds::identity`), asked before the peer proof and signon; `None` takes it away. See "Auth" |
+| `is_gated(queue)`, `embed_put_gated(key, value, by)` | [approve] (feature `approvals`) whether a queue's messages wait for approval here, and the embedder's own message to a gated queue, put as `by`: it waits as a client's does, and goes into the queue once approved; on the leader only (`false` elsewhere, and for an open queue: nothing put) |
+| `add_all_services_hooked(router, hook)` | [identity] `add_all_services`, each service behind the embedder's `RequestHook` on the HTTP request: what it knows of the connection, put into a header its identity hook trusts |
+| `set_prefix_limit(prefix, limit)`, `prefix_limit(prefix)` | [quota] the keys, bytes and watchers a prefix may hold (`etcds::vault::PrefixLimit`), and what it holds. See "Limits per prefix" |
 | `member_id()`, `config().await` | [coord] this node's member id, and the settings it runs with now - for a `Config` that changes one of them (a reconfigure carries a whole config) |
 | `node.event` | a `Sender<EtcdEvents>`: `Data` applies a put, delete or txn; `Mgmt` reconfigures (`Config`), sets the tracer or meter, `Restart`s (term + 1 and a fresh sync), `Pause(secs)`, `Stop` |
 
@@ -430,8 +466,24 @@ and what it builds on top - **keep this section in step with ytserv**: a change
 there to how it uses etcd is a change here.
 
 - **One port.** The etcd services join ytserv's own gRPC server
-  (`add_all_services`) on the node's port, 7421 by default - there is no 2379 and
-  no HTTP gateway. A node serves them only with `serve_etcd` on (node level).
+  (`add_all_services`; with ytserv's feature `tenants`, `add_all_services_hooked`) on the
+  node's port, 7421 by default - there is no 2379 and no HTTP gateway. A node serves them
+  only with `serve_etcd` on (node level).
+- **Cells and tenants** (ytserv's feature `tenants`, `state/cell_etcd.rs`; YT global 2.10,
+  2.6 - needs 0.27). The request hook takes away any `x-yt-tls` header and puts the uuid the
+  connection's verified certificate names (ytserv's peer TLS) in its place; the identity hook
+  names the caller from it:
+  - a gateway's certificate (C row `link_gateways`): the cell it names in `x-yt-cell` -
+    refused without one, or one with no database (YT-E1977, YT-E1991); a header `x-yt-cell`
+    from anyone else is refused (YT-E1978);
+  - a cell's own certificate (its K row `db:<uuid>`, read at its lite sign-in): that cell;
+  - else - plaintext, a member's certificate - `NotMine`: the checks as before.
+
+  A cell of database `a_<t>` and user `s` reads `/a/<t>/g/` and `/a/<t>/d/<s>/` and reads
+  and writes its outbox `/a/<t>/o/<s>/`; the user `*` (the tenant's backend) the whole
+  `/a/<t>/`. Each participant database's `etcd_limits` (Database scope, `<keys>,<bytes>,<watchers>`,
+  the catalog's C row for one without its own) is `set_prefix_limit` on `/a/<t>/`, again on
+  every databases pass; ytserv's own puts are not limited.
 - **Peers from the cluster.** ytserv reconfigures etcd (`EtcdMgmtEvent::Config`)
   with every node of the cluster in `initial_advertise_peer_urls` and its own URL
   in `listen_client_urls`, and puts the node roster into the KV for discovery.
@@ -562,10 +614,20 @@ ytserv builds etcds 0.25 (published) from the sibling checkout, the workspace's
   again - a lock stays held. A record deleted stays as a deleted row (one per lock name ever
   used: TODO).
 
-### Approvals - not adopted yet
+### Approvals - built with ytserv's feature `tenants`, no votes until auth is adopted
 
-ytserv does not build etcds with `approvals`: it needs `auth` adopted first (below), and
-signon's labac tables in the cluster's database.
+ytserv's feature `tenants` builds etcds with `approvals` (YT global 2.11, `state/cell_join.rs`):
+a lite node's join that waits for approval and carries its user's token (`LinkSignIn.token`,
+`.db`) is put by the leader on its database's gated queue `cell-join.<db>` with
+`embed_put_gated` (key the cell's uuid, by `ytserv`) - only when `is_gated` says the queue has
+a definition: an open queue is never put to, the join waits for its owner (`yt_approve`). The
+leader consumes each participant database's queue in-process (`new_watcher`); a released join
+writes the cell's K row `db:<uuid>` = `<db>:<token's subject>`, then arms the pending entry;
+another node handed it puts it back for the leader's consumer.
+
+Not adopted yet: the votes. A definition is root's put and a vote an account's - both need
+`auth` on (below) with signon's labac tables in the cluster's database; until then a gated
+queue holds its joins and nobody can release them.
 
 ### Auth - not adopted yet
 

@@ -259,3 +259,24 @@ fn a_vote_names_its_message_and_the_old_record() {
     let one = Definition::parse(br#"{"need": 2}"#).unwrap();
     assert_eq!(def_record(&one), one);
 }
+
+/// [approve] The embedder's own message to a gated queue waits as a client's does - its record and
+/// the state its key shows, by the name the embedder gives; one to an open queue is not put
+#[tokio::test]
+async fn an_embedders_message_to_a_gated_queue_waits() {
+    let n = crate::queue::node_tests::node("44444444-4444-5444-8444-444444444442").await;
+    let key = b"/q/cell-join.a_t/p/cccccccc-cccc-4ccc-8ccc-cccccccccccc";
+    assert!(!n.is_gated("cell-join.a_t").await);
+    assert_eq!(n.embed_put_gated(key, b"{}", "ytserv").await.unwrap(), false, "an open queue: nothing put");
+    assert!(n.embed_put_gated(b"/x", b"{}", "ytserv").await.is_err(), "no producer's key");
+    let d = Definition::parse(br#"{"need": 1}"#).unwrap();
+    n.sys_write(&def_rec("cell-join.a_t"), Some(serde_json::to_string(&def_record(&d)).unwrap())).await.unwrap();
+    assert!(n.is_gated("cell-join.a_t").await);
+    assert_eq!(n.embed_put_gated(key, b"{\"db\":\"a_t\"}", "ytserv").await.unwrap(), true);
+    let rec = msg_rec("cell-join.a_t", "cccccccc-cccc-4ccc-8ccc-cccccccccccc");
+    let p: Pending = serde_json::from_str(&n.sys.get(&rec).await.expect("held")).unwrap();
+    assert_eq!((p.by.as_str(), crate::sys::unhex(&p.value).unwrap()), ("ytserv", b"{\"db\":\"a_t\"}".to_vec()));
+    assert!(n.kv_get(&state_key("cell-join.a_t", "cccccccc-cccc-4ccc-8ccc-cccccccccccc")).await.is_some(), "its state shown");
+    let e = n.embed_put_gated(key, b"{}", "ytserv").await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::AlreadyExists, "one waits already");
+}

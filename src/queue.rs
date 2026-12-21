@@ -3667,7 +3667,7 @@ mod routing_tests {
     const B: &str = "77777777-7777-5777-8777-777777777772";
 
     fn free_port() -> u16 {
-        std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+        crate::test_port()
     }
 
     /// Two served nodes of one cluster that do not know each other yet - as

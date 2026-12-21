@@ -671,7 +671,9 @@ impl EtcdNode {
                         // once, as a queue's messages are
                         let message = PutRequest { key: crate::sys::unhex(&p.key).unwrap_or_default(),
                             value: crate::sys::unhex(&p.value).unwrap_or_default(), ..Default::default() };
-                        self.put_impl(Request::new(message)).await?;
+                        let mut message = Request::new(message);
+                        message.extensions_mut().insert(crate::kv::InProcess);
+                        self.put_impl(message).await?;
                         self.sys_write(&rec, None).await?;
                         let _ = self.kv_delete(state_key(&queue, &key)).await;
                     }
@@ -689,15 +691,7 @@ impl EtcdNode {
             // a message put to a gated queue: it waits
             (None, Some((queue, key))) => {
                 let Some(d) = gated else { return Ok(None) };
-                let rec = msg_rec(&queue, &key);
-                if self.sys.get(&rec).await.is_some() {
-                    return Err(Status::already_exists(tr!("approve.waits", key = key, queue = queue)));
-                }
-                let p = Pending { key: crate::sys::hex(&r.key), value: crate::sys::hex(&r.value), by: who.name.clone(),
-                    id: uuid::Uuid::new_v4().simple().to_string(), ..Default::default() };
-                self.sys_write(&rec, Some(serde_json::to_string(&p).unwrap_or_default())).await?;
-                self.approve_show(&queue, &key, &d, &p).await?;
-                self.approve_auto(&queue, &key, &d, &p).await;
+                self.approve_hold(&queue, &key, &r.key, &r.value, &who.name, &d).await?;
             }
             (None, None) => return Ok(None),
         }
@@ -760,6 +754,45 @@ impl EtcdNode {
 }
 
 impl EtcdNode {
+    /// [approve] A message to a gated queue held for its approvals, put by `by`: its record, the
+    /// state its key shows, an auto step's function asked. Under `ONE`.
+    async fn approve_hold(&self, queue: &str, key: &str, msg_key: &[u8], value: &[u8], by: &str, d: &Definition) -> Result<(), Status> {
+        let rec = msg_rec(queue, key);
+        if self.sys.get(&rec).await.is_some() {
+            return Err(Status::already_exists(tr!("approve.waits", key = key, queue = queue)));
+        }
+        let p = Pending { key: crate::sys::hex(msg_key), value: crate::sys::hex(value), by: by.to_string(),
+            id: uuid::Uuid::new_v4().simple().to_string(), ..Default::default() };
+        self.sys_write(&rec, Some(serde_json::to_string(&p).unwrap_or_default())).await?;
+        self.approve_show(queue, key, d, &p).await?;
+        self.approve_auto(queue, key, d, &p).await;
+        Ok(())
+    }
+
+    /// [approve] Whether `queue` is gated on this node: a definition holds a message put there
+    pub async fn is_gated(&self, queue: &str) -> bool {
+        self.approval_of(queue).await.is_some()
+    }
+
+    /// [approve] The embedder's own message to a gated queue (`/q/<queue>/p/<key>`), put as `by`:
+    /// it waits for its approvals as a client's does - its state at `/approval/<queue>/<key>`, an
+    /// auto step's function asked - and goes into the queue once approved. On the leader only:
+    /// `Ok(false)` on another node, and when the queue is not gated - nothing put, since a message
+    /// put to an open queue goes out unapproved. A message of that key already waiting:
+    /// `already_exists`.
+    pub async fn embed_put_gated(&self, key: &[u8], value: &[u8], by: &str) -> Result<bool, Status> {
+        let Some((queue, k)) = produced(key) else {
+            return Err(Status::invalid_argument(tr!("approve.not_here", key = String::from_utf8_lossy(key))));
+        };
+        if self.route_to_leader(false).await?.is_some() {
+            return Ok(false);
+        }
+        let Some(d) = self.approval_of(&queue).await else { return Ok(false) };
+        let _one = ONE.lock().await;
+        self.approve_hold(&queue, &k, key, value, by, &d).await?;
+        Ok(true)
+    }
+
     /// [approve-steps] The step a waiting message is at is an auto step: its message goes to the
     /// step's queue, for the rppd function there. After the record is written: a leader lost between
     /// the two leaves the step to the people who vote on it (or to an override and a veto lifted,
@@ -773,7 +806,9 @@ impl EtcdNode {
             return;
         }
         let message = PutRequest { key: auto_key(auto, queue, key, &at.name), value: auto_message(queue, key, &at.name, p).into_bytes(), ..Default::default() };
-        if let Err(e) = self.put_impl(Request::new(message)).await {
+        let mut message = Request::new(message);
+        message.extensions_mut().insert(crate::kv::InProcess);
+        if let Err(e) = self.put_impl(message).await {
             slog::warn!(self.log, "{}{}", crate::LP, tr!("approve.auto_failed", queue = queue, key = key, step = at.name, auto = auto, err = e.message()));
         }
     }

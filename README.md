@@ -77,6 +77,7 @@ by utilizing a steaming API of notification of KV changes.
 - [x] Sequences (a queue pair, etcd's own API) - cluster sequences, a block per node or every number from the leader; never a number twice, a leader switch included
 - [x] Embedding (in process): leases and locks as the node's own calls, a lock's try, the leader the embedder names, and a per-node keep of the system records that brings them back after the whole cluster stopped
 - [x] Auth - feature `auth`: signon's accounts, roles and key-range permissions (an optional dependency on [signon](https://crates.io/crates/signon), its PostgreSQL database in `auth_db_url`)
+- [x] A caller the embedder names, with its key-range grants, beside signon's accounts; limits per key prefix (keys, bytes, watchers)
 
 The leader decides leases and locks for the cluster: an embedder names it (`leader`, YT
 Cluster its Raft leader), or it is the lowest node id among a node and its peers. See

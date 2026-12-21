@@ -100,6 +100,24 @@ impl EtcdNode {
     pub async fn lock_ttl(&self) -> u64 {
         self.cfg.read().await.lock_ttl_secs()
     }
+
+    /// [identity] The embedder's hook naming a client call's caller (`identity.rs`), asked on
+    /// every client call after a peer's proof and before signon's accounts; `None` takes it away
+    pub async fn set_identity(&self, hook: Option<crate::identity::IdentityHook>) {
+        *self.identity.write().await = hook;
+    }
+
+    /// [quota] The limits of the keys starting with `prefix` - keys, bytes, watchers, each `0`
+    /// for none; `None` takes them away (`vault.rs`). Setting them counts the prefix's keys as
+    /// they are; a client's put or watch past one is refused from then on.
+    pub async fn set_prefix_limit(&self, prefix: &[u8], limit: Option<crate::vault::PrefixLimit>) {
+        self.vault.write().await.set_limit(prefix, limit);
+    }
+
+    /// [quota] `prefix`'s limits and what it holds, when it is limited
+    pub async fn prefix_limit(&self, prefix: &[u8]) -> Option<(crate::vault::PrefixLimit, crate::vault::PrefixUse)> {
+        self.vault.read().await.limit_of(prefix)
+    }
 }
 
 #[cfg(test)]

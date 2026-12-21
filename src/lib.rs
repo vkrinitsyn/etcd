@@ -42,6 +42,10 @@ pub mod sys;
 pub mod embed;
 // [auth] what every call is checked for
 mod guard;
+/// [identity] a caller the embedder names, and its key ranges
+pub mod identity;
+/// [quota] the key store, and limits per key prefix
+pub mod vault;
 // [auth] the Auth API on signon's accounts
 #[cfg(feature = "auth")]
 mod auth;
@@ -94,3 +98,22 @@ pub enum KvEvent {
     Txn(TxnRequest),
 }
 
+
+/// [test-port] A port for a test's server: below the ephemeral range (32768-60999 on Linux), where no
+/// outgoing connection takes one, and never the same twice in this process. A port from `bind(:0)`,
+/// free when asked, was taken before the server bound it once on CI: `serve`'s task ended the whole
+/// test binary (exit 10), every test with it.
+#[cfg(test)]
+pub(crate) fn test_port() -> u16 {
+    use std::sync::atomic::{AtomicU16, Ordering};
+    static NEXT: AtomicU16 = AtomicU16::new(0);
+    // a second test process on the host starts elsewhere in the range
+    let base = 20000 + (std::process::id() % 40) as u16 * 300;
+    for _ in 0..300 {
+        let p = base + NEXT.fetch_add(1, Ordering::Relaxed) % 300;
+        if std::net::TcpListener::bind(("127.0.0.1", p)).is_ok() {
+            return p;
+        }
+    }
+    std::net::TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port()
+}

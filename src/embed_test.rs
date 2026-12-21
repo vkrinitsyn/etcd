@@ -85,3 +85,74 @@ async fn a_drop_answers_the_mark_each_time() {
     let none = crate::sys::SeqDefine { name: "never".into(), drop: true, ..Default::default() };
     assert_eq!(n.seq_define(none).await.unwrap_err().code(), tonic::Code::NotFound);
 }
+
+fn put_req(key: &[u8], value: &[u8]) -> tonic::Request<crate::etcdpb::etcdserverpb::PutRequest> {
+    tonic::Request::new(crate::etcdpb::etcdserverpb::PutRequest { key: key.to_vec(), value: value.to_vec(), ..Default::default() })
+}
+
+/// [quota] A prefix's key and byte limits refuse a client's put past them; an overwrite adds no
+/// key; a delete frees one; a peer's put is taken as it comes; taken away, nothing is refused
+#[tokio::test]
+async fn a_prefix_limit_refuses_a_client_s_put_past_it() {
+    use crate::etcdpb::etcdserverpb::kv_server::Kv;
+    use crate::etcdpb::etcdserverpb::DeleteRangeRequest;
+    use crate::vault::{PrefixLimit, PrefixUse};
+    let n = node("44444444-4444-5444-8444-444444444461").await;
+    n.put(put_req(b"/a/t/1", b"v")).await.unwrap();
+    n.set_prefix_limit(b"/a/t/", Some(PrefixLimit { keys: 2, bytes: 40, watchers: 0 })).await;
+    assert_eq!(n.prefix_limit(b"/a/t/").await.unwrap().1, PrefixUse { keys: 1, bytes: 7 });
+    n.put(put_req(b"/a/t/2", b"v")).await.unwrap();
+    let e = n.put(put_req(b"/a/t/3", b"v")).await.unwrap_err();
+    assert_eq!(e.code(), tonic::Code::ResourceExhausted);
+    assert!(e.message().contains("ETCD-E233"), "{}", e.message());
+    n.put(put_req(b"/a/t/2", b"vvvv")).await.unwrap();
+    let e = n.put(put_req(b"/a/t/2", &[b'x'; 40])).await.unwrap_err();
+    assert!(e.message().contains("ETCD-E234"), "{}", e.message());
+    n.put(put_req(b"/a/u/9", &[b'x'; 400])).await.unwrap();
+    n.delete_range(tonic::Request::new(DeleteRangeRequest { key: b"/a/t/1".to_vec(), ..Default::default() })).await.unwrap();
+    n.put(put_req(b"/a/t/3", b"v")).await.unwrap();
+    let mut peer = put_req(b"/a/t/4", b"v");
+    peer.metadata_mut().insert(crate::etcdpb::XPEER, tonic::metadata::MetadataValue::from_static("1"));
+    n.put(peer).await.unwrap();
+    assert_eq!(n.prefix_limit(b"/a/t/").await.unwrap().1.keys, 3, "a peer's put taken and counted");
+    n.kv_put(b"/a/t/6".to_vec(), b"v".to_vec()).await.unwrap();
+    assert_eq!(n.prefix_limit(b"/a/t/").await.unwrap().1.keys, 4, "the embedder's own put: counted, not refused");
+    n.set_prefix_limit(b"/a/t/", None).await;
+    n.put(put_req(b"/a/t/5", b"v")).await.unwrap();
+}
+
+/// [quota] A client's txn is admitted with its chosen branch's puts together
+#[tokio::test]
+async fn a_txn_s_puts_count_together() {
+    use crate::etcdpb::etcdserverpb::kv_server::Kv;
+    use crate::etcdpb::etcdserverpb::{request_op, PutRequest, RequestOp, TxnRequest};
+    use crate::vault::PrefixLimit;
+    let n = node("44444444-4444-5444-8444-444444444462").await;
+    n.set_prefix_limit(b"/p/", Some(PrefixLimit { keys: 2, bytes: 0, watchers: 0 })).await;
+    let p = |k: &[u8]| RequestOp { request: Some(request_op::Request::RequestPut(PutRequest { key: k.to_vec(), value: b"v".to_vec(), ..Default::default() })) };
+    let three = TxnRequest { success: vec![p(b"/p/1"), p(b"/p/2"), p(b"/p/3")], ..Default::default() };
+    let e = n.txn(tonic::Request::new(three)).await.unwrap_err();
+    assert!(e.message().contains("ETCD-E233"), "{}", e.message());
+    assert!(n.vault.read().await.get(&b"/p/1"[..]).is_none(), "nothing of a refused txn is written");
+    let two = TxnRequest { success: vec![p(b"/p/1"), p(b"/p/2"), p(b"/p/1")], ..Default::default() };
+    n.txn(tonic::Request::new(two)).await.unwrap();
+    assert_eq!(n.prefix_limit(b"/p/").await.unwrap().1.keys, 2);
+    let nested = TxnRequest { success: vec![RequestOp { request: Some(request_op::Request::RequestTxn(TxnRequest { failure: vec![p(b"/p/9")], ..Default::default() })) }], ..Default::default() };
+    assert!(n.txn(tonic::Request::new(nested)).await.is_err(), "a nested branch's put counts");
+}
+
+/// [quota] A watch past its prefix's watcher limit is refused; other prefixes are not
+#[tokio::test]
+async fn a_watch_past_the_watcher_limit_is_refused() {
+    use crate::vault::PrefixLimit;
+    let n = node("44444444-4444-5444-8444-444444444463").await;
+    assert!(n.admit_watch(b"/a/t/g/").await.is_ok(), "no limit");
+    n.set_prefix_limit(b"/a/t/", Some(PrefixLimit { keys: 0, bytes: 0, watchers: 2 })).await;
+    n.observers.write().await.insert(b"/a/t/g/".to_vec(), vec![(uuid::Uuid::new_v4(), 1)]);
+    assert!(n.admit_watch(b"/a/t/d/s/").await.is_ok());
+    n.observers.write().await.insert(b"/a/t/d/s/".to_vec(), vec![(uuid::Uuid::new_v4(), 2)]);
+    n.observers.write().await.insert(b"/a/u/g/".to_vec(), vec![(uuid::Uuid::new_v4(), 3)]);
+    let e = n.admit_watch(b"/a/t/x").await.unwrap_err();
+    assert!(e.code() == tonic::Code::ResourceExhausted && e.message().contains("ETCD-E235"), "{}", e.message());
+    assert!(n.admit_watch(b"/a/u/g/").await.is_ok(), "another prefix");
+}
