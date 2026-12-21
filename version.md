@@ -1,1 +1,1 @@
-0.27.0 - a caller the embedder names with its key grants, its layer before the services; limits per prefix
+0.27.1 - dependencies raised: signon 1.4.0, signon 1.5.0
