@@ -484,6 +484,11 @@ there to how it uses etcd is a change here.
   `/a/<t>/`. Each participant database's `etcd_limits` (Database scope, `<keys>,<bytes>,<watchers>`,
   the catalog's C row for one without its own) is `set_prefix_limit` on `/a/<t>/`, again on
   every databases pass; ytserv's own puts are not limited.
+
+  A call refused by that rule is its user's attempt (`yt_sec`, in the tenant's database): another tenant's
+  keys, every key, the cluster's own (`/yt/`, `/q/`, `/approval/`) or a management call ban the user at once, another
+  user's are counted. A banned user's cells are refused every call, read or write (the state kept 30 s). Each ban
+  is a key `/yt/gw/ban/<db>:<user>` too, which the gateway reads: it ends a watch open before the ban.
 - **Peers from the cluster.** ytserv reconfigures etcd (`EtcdMgmtEvent::Config`)
   with every node of the cluster in `initial_advertise_peer_urls` and its own URL
   in `listen_client_urls`, and puts the node roster into the KV for discovery.
