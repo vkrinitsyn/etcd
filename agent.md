@@ -488,7 +488,9 @@ there to how it uses etcd is a change here.
   A call refused by that rule is its user's attempt (`yt_sec`, in the tenant's database): another tenant's
   keys, every key, the cluster's own (`/yt/`, `/q/`, `/approval/`) or a management call ban the user at once, another
   user's are counted. A banned user's cells are refused every call, read or write (the state kept 30 s). Each ban
-  is a key `/yt/gw/ban/<db>:<user>` too, which the gateway reads: it ends a watch open before the ban.
+  is a key `/yt/gw/ban/<db>:<user>` too, which the gateway reads: it ends a watch open before the ban. The key
+  `/yt/gw/dev/<db>` is its developer's word: the least serial number of the certificates taken, or `blocked` - every
+  call of that database's users refused, the open ones ended (yt-core's gateway.md).
 - **Peers from the cluster.** ytserv reconfigures etcd (`EtcdMgmtEvent::Config`)
   with every node of the cluster in `initial_advertise_peer_urls` and its own URL
   in `listen_client_urls`, and puts the node roster into the KV for discovery.
