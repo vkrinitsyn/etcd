@@ -483,7 +483,9 @@ there to how it uses etcd is a change here.
   and writes its outbox `/a/<t>/o/<s>/`; the user `*` (the tenant's backend) the whole
   `/a/<t>/`. Each participant database's `etcd_limits` (Database scope, `<keys>,<bytes>,<watchers>`,
   the catalog's C row for one without its own) is `set_prefix_limit` on `/a/<t>/`, again on
-  every databases pass; ytserv's own puts are not limited.
+  every databases pass; ytserv's own puts are not limited. A value under `/a/` is 1 MiB at most: ytserv's
+  request hook reads a Put or Txn as it comes in and ends the call of a longer one (YT-E2035), whoever makes
+  it; etcds itself has no limit of one value.
 
   A call refused by that rule is its user's attempt (`yt_sec`, in the tenant's database): another tenant's
   keys, every key, the cluster's own (`/yt/`, `/q/`, `/approval/`) or a management call ban the user at once, another
@@ -491,6 +493,14 @@ there to how it uses etcd is a change here.
   is a key `/yt/gw/ban/<db>:<user>` too, which the gateway reads: it ends a watch open before the ban. The key
   `/yt/gw/dev/<db>` is its developer's word: the least serial number of the certificates taken, or `blocked` - every
   call of that database's users refused, the open ones ended (yt-core's gateway.md).
+- **A developer's database on YT global** has no etcd of its own: the cluster's developers share this one, each held to
+  its range `/a/<t>/` and its queues. A queue of database `<db>` is `/q/<db>.<name>`, the queue of a table's commits
+  (`on_commit_queue`) `/queue/<db>.<schema>.<table>`. A developer's function (rppd's sandbox) names its own queue
+  `/my_queues/<name>/p/<key>` too: rppd puts it as `/q/<db>.<name>/p/<key>`, so etcd never sees that name. What a
+  developer keeps secret is not in the KV: its database's rows, each sealed under a key of that database alone.
+- **A user's own secrets** (`state/user_secret.rs`): `/a/<t>/d/<user>/secret/<name>` is a copy of the store's row, a value
+  sealed on the user's device; the leader puts it at each change and, for an etcd that started empty, on each databases
+  pass, and removes what is under `d/<user>/secret/` with no row. A device changes one by the link's call, not by a put.
 - **Peers from the cluster.** ytserv reconfigures etcd (`EtcdMgmtEvent::Config`)
   with every node of the cluster in `initial_advertise_peer_urls` and its own URL
   in `listen_client_urls`, and puts the node roster into the KV for discovery.
