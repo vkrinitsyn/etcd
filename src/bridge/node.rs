@@ -109,6 +109,15 @@ pub fn settings(cfg: &EtcdConfig) -> Result<Option<Bridge>, String> {
     }
 }
 
+/// [tls] The bridge of a node whose port is TLS: over the node itself, in this process - the port may
+/// ask its clients for a certificate, and the node is not a client of its own
+pub fn in_process(mut b: Bridge, node: &crate::cluster::EtcdNode) -> Bridge {
+    match &mut b {
+        Bridge::Send(c) | Bridge::Listen(c, _) => c.node = Some(node.clone()),
+    }
+    b
+}
+
 /// How long a stop may take: the listener waits up to `send_timeout` for its
 /// clients' outcomes, then a margin.
 pub fn stop_within(b: &Bridge) -> Duration {
@@ -118,8 +127,8 @@ pub fn stop_within(b: &Bridge) -> Duration {
 }
 
 /// The node as its own client: the first client URL, a wildcard bind as
-/// loopback. Plain `http://` whatever the URL says: the node serves its clients
-/// without TLS (`EtcdNode::serve` drops the scheme).
+/// loopback. `http://` whatever the URL says: over an `https://` one the binary runs the
+/// bridge in-process (`in_process`), and this is not dialled.
 fn endpoint(listen_client_urls: &str) -> Result<String, String> {
     let first = listen_client_urls.split(',').next().unwrap_or_default().trim();
     let host = first.split_once("://").map_or(first, |(_, h)| h);
@@ -153,6 +162,21 @@ pub async fn run(b: Bridge, log: Logger, stop: impl Future<Output = ()>) -> Resu
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// [tls] the bridge of an https:// node holds the node itself, a sender's and a listener's alike
+    #[tokio::test]
+    async fn a_tls_nodes_bridge_runs_over_the_node_itself() {
+        let log = Logger::root(slog::Discard, slog::o!());
+        let node = crate::cluster::EtcdNode::init(
+            cfg(|c| c.cluster = "11111111-1111-5111-8111-111111111111".into()), log,
+            #[cfg(feature = "tracer")] None,
+        ).await.unwrap();
+        let listen = Listen { bind: "127.0.0.1:0".into(), user: None };
+        for b in [Bridge::Send(Config::default()), Bridge::Listen(Config::default(), listen)] {
+            let (Bridge::Send(c) | Bridge::Listen(c, _)) = in_process(b, &node);
+            assert!(c.node.is_some());
+        }
+    }
 
     fn cfg(f: impl FnOnce(&mut EtcdConfig)) -> EtcdConfig {
         let mut c = EtcdConfig::with_defaults();

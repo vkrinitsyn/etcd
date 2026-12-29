@@ -453,3 +453,13 @@ approve.not_here: "ETCD-E226 %{key} 属于审批: 须按其规则单独 put 或 
 approve.other_step: "ETCD-E228 消息处于步骤 %{now}：投给步骤 %{step} 的票不在此计数"
 approve.auto_failed: "ETCD-E229 队列 %{queue} 的消息 %{key} 的自动步骤 %{step}：其消息未放入队列 %{auto} - 该步骤等待其投票者：%{err}"
 approve.other_message: "ETCD-E230 针对队列 %{queue} 中消息 %{key} 先前版本的投票：现在在此等待的是另一条消息"
+
+# [tls] src/tls.rs
+tls.unsupported: "ETCD-E237 此服务器不支持 %{names}：请取消该设置，它不会生效"
+tls.not_https: "ETCD-E238 已设置 %{names}，但 listen_client_urls [%{url}] 不是 https://：该端口将以明文提供服务"
+tls.no_feature: "ETCD-E239 listen_client_urls [%{url}] 是 https://，但此构建不提供 TLS：请使用功能 `tls` 构建"
+tls.no_cert: "ETCD-E240 %{other} 需要同时设置 %{name}，https:// 则两者都需要"
+tls.file: "ETCD-E241 %{name} [%{path}]：%{err}"
+tls.no_ca: "ETCD-E242 %{what} 需要 %{name}，即用于校验证书的 CA"
+tls.peer_cert: "ETCD-E243 声明为对等节点的调用未携带对等节点 CA (peer_trusted_ca_file) 签发的证书"
+tls.config: "ETCD-E244 TLS 证书和密钥无法使用：%{err}"

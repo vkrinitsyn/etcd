@@ -453,3 +453,13 @@ approve.not_here: "ETCD-E226 %{key} appartient aux approbations : un put ou un d
 approve.other_step: "ETCD-E228 le message est à l'étape %{now} : un vote pour l'étape %{step} n'y compte pas"
 approve.auto_failed: "ETCD-E229 l'étape automatique %{step} du message %{key} de la file %{queue} : son message n'est pas mis dans la file %{auto} - l'étape attend ses votants : %{err}"
 approve.other_message: "ETCD-E230 un vote pour le message %{key} de la file %{queue} tel qu'il était : celui qui y attend maintenant en est un autre"
+
+# [tls] src/tls.rs
+tls.unsupported: "ETCD-E237 ce serveur ne prend pas en charge %{names} : retirez ce réglage, il ne serait pas suivi"
+tls.not_https: "ETCD-E238 %{names} est défini et listen_client_urls [%{url}] n'est pas https:// : le port servirait en clair"
+tls.no_feature: "ETCD-E239 listen_client_urls [%{url}] est https:// et cette version ne sert pas TLS : compilez-la avec la fonctionnalité `tls`"
+tls.no_cert: "ETCD-E240 %{other} a besoin de %{name}, et https:// des deux"
+tls.file: "ETCD-E241 %{name} [%{path}] : %{err}"
+tls.no_ca: "ETCD-E242 %{what} a besoin de %{name}, l'AC par laquelle les certificats sont vérifiés"
+tls.peer_cert: "ETCD-E243 un appel au nom d'un pair est arrivé sans certificat de l'AC des pairs (peer_trusted_ca_file)"
+tls.config: "ETCD-E244 le certificat TLS et sa clé sont inutilisables : %{err}"

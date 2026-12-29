@@ -164,3 +164,58 @@ fn a_port_in_use_exits_10() {
     assert_eq!(code, 10);
     drop(held);
 }
+
+/// [tls] An https:// port with no certificate is not served, as plain text or at all: exit 12, the setting named.
+#[test]
+fn an_https_port_without_a_certificate_exits_12() {
+    let cfg = ConfigFile::missing();
+    let listen = format!("https://127.0.0.1:{}", free_port());
+    let (code, _) = exit_code(spawn(&cfg, &["--listen-client-urls", &listen, "--cluster", CLUSTER]));
+    assert_eq!(code, 12);
+}
+
+/// [tls] With a certificate the binary serves TLS: a client with its CA completes the handshake on HTTP/2, one
+/// that trusts another does not. The certificate is made by the openssl tool; without it the test says so.
+#[cfg(feature = "tls")]
+#[test]
+fn an_https_port_serves_tls() {
+    let dir = std::env::temp_dir().join(format!("etcds-test-{}", uuid::Uuid::new_v4()));
+    std::fs::create_dir(&dir).unwrap();
+    let at = |f: &str| dir.join(f).display().to_string();
+    let made = ["own", "other"].iter().all(|n| {
+        Command::new("openssl")
+            .args(["req", "-x509", "-newkey", "ec", "-pkeyopt", "ec_paramgen_curve:prime256v1", "-nodes", "-days", "2",
+                "-subj", &format!("/CN={}", n), "-addext", "subjectAltName=IP:127.0.0.1",
+                "-keyout", &at(&format!("{}.key", n)), "-out", &at(&format!("{}.pem", n))])
+            .stdout(Stdio::null()).stderr(Stdio::null())
+            .status().is_ok_and(|s| s.success())
+    });
+    if made {
+        let port = free_port();
+        let cfg = ConfigFile::new(&format!(
+            "listen_client_urls: https://127.0.0.1:{}\ncluster: {}\ncert_file: {}\nkey_file: {}\n",
+            port, CLUSTER, at("own.pem"), at("own.key")));
+        let child = spawn(&cfg, &[]);
+        let hello = |ca: &str| {
+            let out = Command::new("openssl")
+                .args(["s_client", "-connect", &format!("127.0.0.1:{}", port), "-CAfile", &at(ca), "-verify_return_error", "-alpn", "h2"])
+                .stdin(Stdio::null()).output().unwrap();
+            (out.status.success(), String::from_utf8_lossy(&out.stdout).contains("ALPN protocol: h2"))
+        };
+        let up = (0..100).any(|_| {
+            std::thread::sleep(Duration::from_millis(50));
+            std::net::TcpStream::connect(("127.0.0.1", port)).is_ok()
+        });
+        let (own, other) = (hello("own.pem"), hello("other.pem"));
+        signal(&child, "TERM");
+        let (code, _) = exit_code(child);
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(up, "it listens");
+        assert_eq!(own, (true, true), "the handshake, and HTTP/2");
+        assert!(!other.0, "a client of another CA refuses it");
+        assert_eq!(code, 0);
+    } else {
+        let _ = std::fs::remove_dir_all(&dir);
+        eprintln!("no openssl tool: not run");
+    }
+}

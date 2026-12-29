@@ -453,3 +453,13 @@ approve.not_here: "ETCD-E226 %{key} принадлежит согласован�
 approve.other_step: "ETCD-E228 сообщение на шаге %{now}: голос за шаг %{step} там не засчитывается"
 approve.auto_failed: "ETCD-E229 автоматический шаг %{step} сообщения %{key} очереди %{queue}: его сообщение не помещено в очередь %{auto} - шаг ждёт своих голосующих: %{err}"
 approve.other_message: "ETCD-E230 голос за прежнее сообщение %{key} очереди %{queue}: ожидающее там сейчас сообщение - другое"
+
+# [tls] src/tls.rs
+tls.unsupported: "ETCD-E237 этот сервер не поддерживает %{names}: уберите настройку, она не будет соблюдаться"
+tls.not_https: "ETCD-E238 задано %{names}, а listen_client_urls [%{url}] не https://: порт работал бы открытым текстом"
+tls.no_feature: "ETCD-E239 listen_client_urls [%{url}] - https://, а в этой сборке нет TLS: соберите её с возможностью `tls`"
+tls.no_cert: "ETCD-E240 вместе с %{other} нужен %{name}, а для https:// - оба"
+tls.file: "ETCD-E241 %{name} [%{path}]: %{err}"
+tls.no_ca: "ETCD-E242 для %{what} нужен %{name} - CA, которым проверяются сертификаты"
+tls.peer_cert: "ETCD-E243 вызов от имени узла пришёл без сертификата CA узлов (peer_trusted_ca_file)"
+tls.config: "ETCD-E244 сертификат и ключ TLS непригодны: %{err}"

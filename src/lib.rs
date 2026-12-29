@@ -34,6 +34,8 @@ pub mod prefix;
 /// [q-route] queue dispatcher + consumer registries, and the routing they buy
 pub mod route;
 mod peer;
+// [tls] https:// for clients and peers, by etcd's settings
+mod tls;
 // [coord] the leader, leases and locks
 mod coord;
 // [sys] the system records a leader switch carries, and the sequences

@@ -453,3 +453,13 @@ approve.not_here: "ETCD-E226 %{key} gehört den Freigaben: ein eigenes put oder 
 approve.other_step: "ETCD-E228 die Nachricht steht bei Schritt %{now}: eine Stimme für Schritt %{step} zählt dort nicht"
 approve.auto_failed: "ETCD-E229 der automatische Schritt %{step} der Nachricht %{key} der Warteschlange %{queue}: seine Nachricht nicht in die Warteschlange %{auto} gelegt - der Schritt wartet auf seine Abstimmenden: %{err}"
 approve.other_message: "ETCD-E230 eine Stimme für die frühere Nachricht %{key} der Warteschlange %{queue}: die jetzt dort wartende Nachricht ist eine andere"
+
+# [tls] src/tls.rs
+tls.unsupported: "ETCD-E237 dieser Server unterstützt %{names} nicht: entfernen Sie die Einstellung, sie würde nicht befolgt"
+tls.not_https: "ETCD-E238 %{names} ist gesetzt und listen_client_urls [%{url}] ist nicht https://: der Port würde Klartext bedienen"
+tls.no_feature: "ETCD-E239 listen_client_urls [%{url}] ist https:// und dieser Build bedient kein TLS: bauen Sie ihn mit dem Feature `tls`"
+tls.no_cert: "ETCD-E240 %{other} braucht %{name} daneben, und https:// beide"
+tls.file: "ETCD-E241 %{name} [%{path}]: %{err}"
+tls.no_ca: "ETCD-E242 %{what} braucht %{name}, die CA, mit der die Zertifikate geprüft werden"
+tls.peer_cert: "ETCD-E243 ein Aufruf im Namen eines Peers kam ohne ein Zertifikat der CA der Peers (peer_trusted_ca_file)"
+tls.config: "ETCD-E244 TLS-Zertifikat und Schlüssel sind nicht verwendbar: %{err}"

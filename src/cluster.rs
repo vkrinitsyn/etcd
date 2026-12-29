@@ -324,15 +324,15 @@ impl EtcdNode {
         }
     }
 
+    /// Serves the etcd API on the first of `listen_client_urls`: over TLS when it is `https://` (`tls.rs`)
     pub async fn serve(&self) -> Result<(), String> {
+        let tls = crate::tls::server(&*self.cfg.read().await)?;
         // [q-dead] keepalive: see KEEPALIVE. An embedder serving these with
         // `add_all_services` sets it on its own server.
         let mut srv = Server::builder()
             .http2_keepalive_interval(Some(KEEPALIVE))
             .http2_keepalive_timeout(Some(KEEPALIVE_TIMEOUT))
             .tcp_keepalive(Some(KEEPALIVE));
-
-        let srv = self.add_services(srv.add_service(AuthServer::new(self.clone())), false);
 
         let addrs = self.cfg.read().await.listen_client_urls.clone();
         let addrsv: Vec<&str> = addrs.split(",").collect();
@@ -368,9 +368,28 @@ impl EtcdNode {
         let name = self.cfg.read().await.name.clone();
 
         info!(self.log, "{}{}", LP, tr!("cluster.starting", name = name, url = addrs));
+        let node = self.clone();
+        #[cfg(feature = "tls")]
+        let secured = match tls {
+            // a certificate or a key that does not read is this start's error, not the task's
+            Some(t) => Some(srv.clone().tls_config(t.config.clone())
+                .map_err(|e| tr!("tls.config", err = crate::tls::why(&e)))?
+                .layer(tonic::service::InterceptorLayer::new(move |call| t.admit(call)))),
+            None => None,
+        };
+        #[cfg(not(feature = "tls"))]
+        if let Some(never) = tls {
+            match never {}
+        }
         tokio::spawn(async move {
-            match srv.serve(adr) // .serve_with_incoming_shutdown(uds_stream, rx.map(drop) )
-                .await {
+            #[cfg(feature = "tls")]
+            let served = match secured {
+                Some(mut srv) => node.add_services(srv.add_service(AuthServer::new(node.clone())), false).serve(adr).await,
+                None => node.add_services(srv.add_service(AuthServer::new(node.clone())), false).serve(adr).await,
+            };
+            #[cfg(not(feature = "tls"))]
+            let served = node.add_services(srv.add_service(AuthServer::new(node.clone())), false).serve(adr).await;
+            match served {
                 Ok(()) => {
                     println!("bye");
                 }
@@ -405,7 +424,7 @@ impl EtcdNode {
             .add_service(Hooked::new(LeaseServer::new(self.clone()), hook))
     }
 
-    fn add_services(&self, srv: Router, all: bool) -> Router {
+    fn add_services<L>(&self, srv: Router<L>, all: bool) -> Router<L> {
         let srv = if all {
             srv.add_service(AuthServer::new(self.clone()))
         } else {
@@ -534,14 +553,14 @@ impl EtcdNode {
     /// so every broadcast, put and member list waited on the network. Returns how
     /// many were added.
     pub(crate) async fn add_peers(&self, clients: HashSet<&str>) -> usize {
-        let (urls, (cluster_id, timeout_ms, log)) = {
+        let (urls, (cluster_id, timeout_ms, tls, log)) = {
             let peers = self.peers.read().await;
             (peers.not_held(clients).await, peers.dial_params())
         };
         if urls.is_empty() {
             return 0;
         }
-        let dialled = EtcdCluster::dial(urls, cluster_id, timeout_ms, &log).await;
+        let dialled = EtcdCluster::dial(urls, cluster_id, timeout_ms, &tls, &log).await;
         let fresh = self.peers.write().await.admit_fresh(dialled).await;
         // [q-registry] `announce_and_sync` announced this node once, at its
         // start, to the peers it had then. A peer connected since has not heard

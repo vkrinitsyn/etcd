@@ -93,14 +93,17 @@ The settings that do something:
 | `node` | random | this node's id, a UUID. Set it: an id that changes at each start leaves dispatcher records naming a node that no longer exists |
 | `cluster` | random | the cluster's UUID, the same on every node, or nothing peers |
 | `term` | 1 | the node's epoch |
-| `listen_client_urls` | `localhost:2379` | where the gRPC server binds (the first URL), `host:port` or `http://host:port`; either way this node is left out of its own peer list (`EtcdConfig::peers`) |
+| `listen_client_urls` | `localhost:2379` | where the gRPC server binds (the first URL), `host:port`, `http://host:port` or `https://host:port` ([TLS](#tls)); either way this node is left out of its own peer list (`EtcdConfig::peers`) |
 | `initial_advertise_peer_urls` | | every node's URL, this one included, comma separated: the peers to connect to. Peer traffic uses the same gRPC port as clients |
 | `local_prefix`, `local_prefix_except` | | key prefixes that never leave the node, and branches of them that do (`prefix.rs`) |
 | `local_only_prefix`, `local_only_prefix_except` | | prefixes served only to a loopback caller, and branches served to anyone |
 | `readonly_prefix` | | prefixes no API call may write: only the embedder writes them, in-process |
 | `zone`, `zone_prefix`, `peer_zones` | | this node's zone, prefixes replicated only within a zone, and each peer's zone as `host:port=zone` |
 | `clickhouse_url`, `clickhouse_db` | | the ClickHouse queues' endpoint and default database ([clickhouse.md](clickhouse.md)) |
-| `bridge_queue`, `bridge_prefix`, `bridge_listen`, `bridge_to`, ... | | feature `bridge` ([bridge.md](bridge.md), `src/bridge/`): the node's queue or key prefix to a broker (JMS over AMQP 1.0, MQTT 5, Kafka) or an HTTP(S) endpoint (one POST per message), or JMS clients served as an AMQP peer; Started once the node serves, over its first client URL; stopped with it. A `bridge_prefix` holding a key the node serves to no remote caller (`local_only_prefix`, its exceptions aside), or a `bridge_queue` it serves to no remote consumer, is refused at start, exit code 14 - the bridge would carry it out of the node; a listener's link to such a queue is refused as it attaches. `amqps://`, `mqtts://` and `kafkas://` take `?ca=<PEM file>`, the only CAs then trusted (else the public roots); `amqps://` is TLS from its first byte (bridge.md "TLS and logins"). An embedder running `etcds::bridge::run` itself may set `Config::node` to its `EtcdNode`: watched and written in-process, no client listener to dial (bridge.md "Embedding"). Settings that make no bridge: exit code 14 (E104, E105 without the feature); a bridge that fails for good stops the node: exit code 15 (E106); one not stopped within `bridge_send_timeout` + 10 s of the signal: exit code 16 (E107). The binary's only: an embedder calling `EtcdNode::init` gets no bridge from these settings |
+| `bridge_queue`, `bridge_prefix`, `bridge_listen`, `bridge_to`, ... | | feature `bridge` ([bridge.md](bridge.md), `src/bridge/`): the node's queue or key prefix to a broker (JMS over AMQP 1.0, MQTT 5, Kafka) or an HTTP(S) endpoint (one POST per message), or JMS clients served as an AMQP peer; Started once the node serves, over its first client URL, in-process on an `https://` one; stopped with it. A `bridge_prefix` holding a key the node serves to no remote caller (`local_only_prefix`, its exceptions aside), or a `bridge_queue` it serves to no remote consumer, is refused at start, exit code 14 - the bridge would carry it out of the node; a listener's link to such a queue is refused as it attaches. `amqps://`, `mqtts://` and `kafkas://` take `?ca=<PEM file>`, the only CAs then trusted (else the public roots); `amqps://` is TLS from its first byte (bridge.md "TLS and logins"). An embedder running `etcds::bridge::run` itself may set `Config::node` to its `EtcdNode`: watched and written in-process, no client listener to dial (bridge.md "Embedding"). Settings that make no bridge: exit code 14 (E104, E105 without the feature); a bridge that fails for good stops the node: exit code 15 (E106); one not stopped within `bridge_send_timeout` + 10 s of the signal: exit code 16 (E107). The binary's only: an embedder calling `EtcdNode::init` gets no bridge from these settings |
+| `cert_file`, `key_file` | | [tls] the port's certificate and key, PEM: both, with an `https://` in `listen_client_urls`, or the node does not start |
+| `trusted_ca_file`, `client_cert_auth` | | [tls] the CA a caller's certificate is checked by: either one set, and every caller shows one |
+| `peer_trusted_ca_file`, `peer_client_cert_auth`, `peer_cert_file`, `peer_key_file` | | [tls] the CA of the peers' certificates, and the one this node shows them (`cert_file` when unset) |
 | `leader` | | [coord] the leader's node uuid, set by an embedder with a leader of its own; a reconfigure moves it. Empty: the lowest node id among this node and the peers it writes to (not Spare) |
 | `lock_ttl` | 60 | [sys] the global lock timeout, seconds: the lease a lock asked with none holds (the hex after its key's last `/`), and what an embedder keeps its locks' leases at. 0 (an embedder's `..Default::default()`) is 60 |
 | `peer_token` | | [auth] a secret every node shares, on each call one node makes to another; a call with `x-peer` and without it is refused. Without auth, unchecked while empty - a client can then pass for a peer, as before Also from `ETCDS_PEER_TOKEN` or the config file: given on the command line, it is in every local user's process list, and said so at the start (ETCD-E227); the same for `bridge_listen_password` (`ETCDS_BRIDGE_LISTEN_PASSWORD`) and a password in `bridge_to` or `auth_db_url`. |
@@ -109,7 +112,34 @@ The settings that do something:
 | `log_level` | `info` | `error`, `warning`, `info`, `debug` or `trace`. Anything else - `warn` included - logs critical messages only |
 | `max_txn_ops`, `max_request_bytes` | 128, 1.5 MiB | stored, not enforced |
 
-Every other field is etcd's, accepted for compatibility and unused.
+Every other field is etcd's, accepted for compatibility and unused - but a TLS one that is not
+followed stops the start by its name (below).
+
+## TLS
+
+[tls] Feature `tls`, on by default (`src/tls.rs`); the one port serves clients and peers alike.
+
+- **On** with `https://` in the first of `listen_client_urls`, `cert_file` and `key_file`: TLS 1.2 and
+  1.3, HTTP/2. One without the other - a certificate on an `http://` port, an `https://` port with
+  none, a build without the feature - does not start (exit code 12, ETCD-E238 to E241): the port never
+  serves plain text in silence.
+- **Clients' certificates.** With `client_cert_auth` or `trusted_ca_file` every caller shows a
+  certificate of that CA. Without them a client needs none.
+- **Peers.** An `https://` URL in `initial_advertise_peer_urls` is dialled with
+  `peer_trusted_ca_file`, else `trusted_ca_file`, and no other CA - none of the two does not start
+  (E242) - and shown `peer_cert_file`, else `cert_file`. An `http://` node takes the first of the two
+  only: `trusted_ca_file` asks for a TLS port. With `peer_client_cert_auth` or `peer_trusted_ca_file` a call with `x-peer` needs a
+  certificate of the peers' CA (E243); a client's, of another CA, makes no peer. `peer_token` is asked
+  as before, beside it.
+- **Moving a cluster** node by node: give every node `peer_trusted_ca_file`, `peer_cert_file` and
+  `peer_key_file` first (an `http://` node takes all three, and shows the certificate to the peers
+  that ask for one), then turn one node at a time to `https://`, its URL on every node with it.
+- **Not followed, so refused by name** (E237): `auto_tls`, `peer_auto_tls`, `client_crl_file`,
+  `peer_crl_file`, `client_cert_allowed_hostname`, `peer_cert_allowed_hostname`,
+  `peer_cert_allowed_cn`, `cipher_suites`, a `tls_min_version` other than TLS1.2, a `tls_max_version`
+  other than TLS1.3. A certificate is read once, at the start: a new one needs a restart.
+- **The bridge** of a TLS node runs over the node in-process, not over its port.
+- **An embedder** with a listener of its own (ytserv) takes none of this: `default-features = false`.
 
 ## Leader, leases and locks
 
@@ -627,9 +657,13 @@ ytserv builds etcds 0.25 (published) from the sibling checkout, the workspace's
   of a node with no lease asks the leader all the same (`embed_lease_keep(0)`).
 - **The records kept** in each node's own `yt_config` rows, module `Q` (`set_sys_keep`,
   prefixes `seq/`, `lease/`, `lock/`): a record counts once a majority of the nodes holds it,
-  and a restart of every ytserv, PostgreSQL up, finds the sequences, the leases and the locks
-  again - a lock stays held. A record deleted stays as a deleted row (one per lock name ever
-  used: TODO).
+  and a restart of every ytserv, PostgreSQL up, finds the sequences, the leases and the etcd
+  clients' locks again. An advisory lock's record (`/.yt/advisory/`) goes to a file of each
+  node instead, `<fs_dir>/ycoord-locks.json`, while the lock is held - a freed one is taken
+  out, so nothing grows - and is found again after such a restart like the others, its
+  holder's node back or not. A lock too few files had is locked again by its holder's node
+  under its lease (`embed_lock` with `try_only`: another's by then, the backend holding it
+  here is ended). A record deleted from `yt_config` stays as a deleted row.
 
 ### Approvals - built with ytserv's feature `tenants`, no votes until auth is adopted
 

@@ -42,13 +42,16 @@ async fn main() -> ExitCode {
         slog::warn!(log, "{}", w);
     }
     // [bridge] its settings refused before the node starts
-    let bridge = match bridge(&config) {
+    #[cfg_attr(not(feature = "bridge"), allow(unused_mut))]
+    let mut bridge = match bridge(&config) {
         Ok(b) => b,
         Err(e) => {
             crit!(log, "{}", e);
             return ExitCode::from(14);
         }
     };
+    #[cfg(feature = "bridge")]
+    let secured = config.listen_client_urls.trim_start().starts_with("https://");
     match EtcdNode::init(
         config, log.clone(),
         #[cfg(feature = "tracer")] None,
@@ -57,6 +60,11 @@ async fn main() -> ExitCode {
             if let Err(e) = c.serve().await {
                 crit!(log, "{}", message("main.serve", &[("err", &e)]));
                 return ExitCode::from(12);
+            }
+            // [tls] the port is TLS: the bridge does not dial it
+            #[cfg(feature = "bridge")]
+            if secured {
+                bridge = bridge.map(|b| etcds::bridge::node::in_process(b, &c));
             }
         }
         Err(e) => {

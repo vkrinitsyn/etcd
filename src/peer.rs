@@ -14,7 +14,7 @@ use tokio::{
 };
 use tonic::Status;
 use tonic::metadata::MetadataValue;
-use tonic::transport::{Channel, Endpoint};
+use tonic::transport::Channel;
 use crate::{etcdpb::etcdserverpb::maintenance_client::MaintenanceClient, etcdpb::etcdserverpb::kv_client::KvClient, KvEvent, cluster::{EtcdPeerNodeType, NodeId}, LP};
 use crate::cli::EtcdConfig;
 use crate::etcdpb::etcdserverpb::{cluster_client::ClusterClient, MemberAddRequest, RangeRequest, StatusRequest};
@@ -53,6 +53,8 @@ pub struct EtcdCluster {
     joined: Arc<Notify>,
     /// [auth] the cluster's `peer_token`, sent on each call to a peer
     peer_token: String,
+    /// [tls] the CA an `https://` peer is checked by, and this node's certificate
+    tls: crate::tls::PeerTls,
 }
 
 /// Lifecycle state of a peer node in the cluster.
@@ -248,6 +250,7 @@ impl EtcdCluster {
             log: log.clone(),
             joined: Arc::new(Notify::new()),
             peer_token: cfg.peer_token.clone(),
+            tls: crate::tls::PeerTls::of(cfg)?,
         };
         
         let peers = cfg.peers();
@@ -280,8 +283,8 @@ impl EtcdCluster {
     }
 
     /// [lockup] What `dial` needs, so it can run with the peer lock released.
-    pub(crate) fn dial_params(&self) -> (NodeId, u64, Logger) {
-        (self.cluster_id, self.connect_timeout_ms, self.log.clone())
+    pub(crate) fn dial_params(&self) -> (NodeId, u64, crate::tls::PeerTls, Logger) {
+        (self.cluster_id, self.connect_timeout_ms, self.tls.clone(), self.log.clone())
     }
 
     /// [lockup] Connect to each url and ask its `status`: a peer is one that
@@ -292,13 +295,13 @@ impl EtcdCluster {
     /// writer holds the lock every broadcast, put and member list on this node
     /// waits behind it. `add_connections` used to do exactly this inside
     /// `peers.write()`, with no limit on `status`.
-    pub(crate) async fn dial(urls: Vec<String>, cluster_id: NodeId, connect_timeout_ms: u64, log: &Logger)
-        -> Vec<Dialled>
+    pub(crate) async fn dial(urls: Vec<String>, cluster_id: NodeId, connect_timeout_ms: u64,
+        tls: &crate::tls::PeerTls, log: &Logger) -> Vec<Dialled>
     {
         let connect_timeout_ms = if connect_timeout_ms > 0 { connect_timeout_ms } else { 1000 };
         let mut found = Vec::new();
         for url in urls {
-            let endpoint = match Endpoint::from_str(&url) {
+            let endpoint = match tls.endpoint(&url) {
                 Ok(e) => e.connect_timeout(Duration::from_millis(connect_timeout_ms)),
                 Err(e) => {
                     error!(log, "{}{}", LP, tr!("peer.endpoint", url = url, err = e));
@@ -433,7 +436,7 @@ impl EtcdCluster {
     /// `EtcdNode::add_peers`, which keeps the lock off the network.
     pub(crate) async fn add_connections(&mut self, clients: HashSet<&str>) -> std::result::Result<usize, String> {
         let urls = self.not_held(clients).await;
-        let dialled = Self::dial(urls, self.cluster_id, self.connect_timeout_ms, &self.log).await;
+        let dialled = Self::dial(urls, self.cluster_id, self.connect_timeout_ms, &self.tls, &self.log).await;
         Ok(self.admit(dialled).await)
     }
 
@@ -1215,7 +1218,7 @@ mod state_tests {
         };
         let closed = format!("http://127.0.0.1:{}", free_port());
         let found = EtcdCluster::dial(
-            vec!["not a url".to_string(), closed, stranger_url, a_url.clone()], cluster_id, 0, &discard()).await;
+            vec!["not a url".to_string(), closed, stranger_url, a_url.clone()], cluster_id, 0, &Default::default(), &discard()).await;
         assert_eq!(found.len(), 1);
         assert_eq!(found[0].1, a_url);
     }
@@ -1228,14 +1231,14 @@ mod state_tests {
         let b = init(cfg(B, "127.0.0.1:0", &a_url)).await;
         let mut peers = b.peers.write().await;
         assert_eq!(peers.connected(), 1);
-        let (cluster_id, ms, log) = peers.dial_params();
+        let (cluster_id, ms, tls, log) = peers.dial_params();
         let alias = a_url.replace("127.0.0.1", "localhost");
-        let again = EtcdCluster::dial(vec![alias.clone()], cluster_id, ms, &log).await;
+        let again = EtcdCluster::dial(vec![alias.clone()], cluster_id, ms, &tls, &log).await;
         assert_eq!(again[0].0, a.node_id, "the same node under another url");
         assert_eq!(peers.admit(again).await, 0, "already held");
 
         peers.peers.clear(); // as if it had been dropped
-        let again = EtcdCluster::dial(vec![alias], cluster_id, ms, &log).await;
+        let again = EtcdCluster::dial(vec![alias], cluster_id, ms, &tls, &log).await;
         assert_eq!(peers.admit(again).await, 0, "added within RECENT_WINDOW_SECS: not again");
         assert_eq!(peers.connected(), 0);
     }
@@ -1265,8 +1268,8 @@ mod state_tests {
     #[tokio::test]
     async fn a_node_does_not_admit_itself() {
         let (a, a_url) = served(A, cfg(A, "", "")).await;
-        let (cluster_id, ms, log) = a.peers.read().await.dial_params();
-        let me = EtcdCluster::dial(vec![a_url], cluster_id, ms, &log).await;
+        let (cluster_id, ms, tls, log) = a.peers.read().await.dial_params();
+        let me = EtcdCluster::dial(vec![a_url], cluster_id, ms, &tls, &log).await;
         assert_eq!(me[0].0, a.node_id, "the url reaches this node");
         assert_eq!(a.peers.write().await.admit(me).await, 0);
         assert_eq!(a.peers.read().await.connected(), 0);

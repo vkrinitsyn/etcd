@@ -453,3 +453,13 @@ approve.not_here: "ETCD-E226 %{key} は承認のもの: その規則に従う単
 approve.other_step: "ETCD-E228 メッセージはステップ %{now} にある: ステップ %{step} への一票はそこでは数えない"
 approve.auto_failed: "ETCD-E229 キュー %{queue} のメッセージ %{key} の自動ステップ %{step}: そのメッセージをキュー %{auto} に入れられない - ステップは投票者を待つ: %{err}"
 approve.other_message: "ETCD-E230 キュー %{queue} のメッセージ %{key} のかつての一票: いまそこで待つメッセージは別のもの"
+
+# [tls] src/tls.rs
+tls.unsupported: "ETCD-E237 このサーバーは %{names} に対応していません。設定しても反映されないため、外してください"
+tls.not_https: "ETCD-E238 %{names} が設定されていますが、listen_client_urls [%{url}] が https:// ではありません。ポートは平文で応答することになります"
+tls.no_feature: "ETCD-E239 listen_client_urls [%{url}] は https:// ですが、このビルドは TLS に対応していません。機能 `tls` を付けてビルドしてください"
+tls.no_cert: "ETCD-E240 %{other} には %{name} も必要です。https:// には両方が必要です"
+tls.file: "ETCD-E241 %{name} [%{path}]：%{err}"
+tls.no_ca: "ETCD-E242 %{what} には、証明書を検証する CA である %{name} が必要です"
+tls.peer_cert: "ETCD-E243 ピアを名乗る呼び出しに、ピアの CA (peer_trusted_ca_file) の証明書がありません"
+tls.config: "ETCD-E244 TLS の証明書と鍵を使用できません：%{err}"
